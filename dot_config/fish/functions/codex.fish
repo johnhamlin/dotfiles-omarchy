@@ -4,7 +4,7 @@ function codex --wraps codex --description 'Start Codex on the shared daemon by 
     if test (count $argv) -eq 0
         command codex app-server daemon start >/dev/null
         or return $status
-        command codex --remote unix://
+        command codex --remote unix:// --cd "$PWD"
     else
         command codex $argv
     end
