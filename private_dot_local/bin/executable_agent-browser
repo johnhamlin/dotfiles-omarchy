@@ -1,0 +1,7 @@
+#!/bin/bash
+# A separate agent profile: no cookies, credentials, or extensions are copied.
+set -euo pipefail
+exec /usr/bin/vivaldi-stable \
+    --user-data-dir="${XDG_DATA_HOME:-$HOME/.local/share}/agent-browser/vivaldi" \
+    --class=vivaldi-agent \
+    --new-window "$@"
