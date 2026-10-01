@@ -1,7 +1,11 @@
 #!/bin/bash
-# A separate agent profile: no cookies, credentials, or extensions are copied.
+# A separate Chrome agent profile: no credentials or extensions are copied.
 set -euo pipefail
-exec /usr/bin/vivaldi-stable \
-    --user-data-dir="${XDG_DATA_HOME:-$HOME/.local/share}/agent-browser/vivaldi" \
-    --class=vivaldi-agent \
+# First-run dialogs can have no app ID, so also protect the initial launch.
+printf -v browser_command '%q ' /usr/bin/google-chrome-stable \
+    --user-data-dir="${XDG_DATA_HOME:-$HOME/.local/share}/agent-browser/chrome" \
+    --ozone-platform=wayland \
+    --class=google-chrome-agent \
     --new-window "$@"
+exec hyprctl dispatch exec \
+    "[workspace name:agent silent;no_initial_focus on;focus_on_activate off] $browser_command"
