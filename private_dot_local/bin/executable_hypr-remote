@@ -1,0 +1,235 @@
+#!/bin/bash
+# Consolidate numbered workspaces without exposing the isolated agent desktop.
+set -euo pipefail
+umask 077
+fail() { printf 'hypr-remote: %s\n' "$*" >&2; return 1; }
+mode=${1:-status}
+case "$mode" in on|off|status|startup|recover) ;; *) fail 'usage: hypr-remote on|off|status|recover (startup is internal)'; exit 2 ;; esac
+for cmd in hyprctl jq flock; do command -v "$cmd" >/dev/null || { fail "missing $cmd"; exit 1; }; done
+runtime=${XDG_RUNTIME_DIR:?XDG_RUNTIME_DIR is required}
+[[ -d $runtime && -O $runtime && ! -L $runtime ]] || { fail 'invalid user runtime directory'; exit 1; }
+instances=$(hyprctl instances -j)
+jq -e 'type == "array" and all(.[]; (.instance|type)=="string" and (.pid|type)=="number")' <<<"$instances" >/dev/null
+# Never guess a signature or silently choose among several desktops, including over SSH.
+[[ $(jq 'length' <<<"$instances") == 1 ]] || { fail 'expected exactly one live compositor'; exit 1; }
+signature=$(jq -r '.[0].instance' <<<"$instances")
+[[ $signature =~ ^[a-zA-Z0-9_.-]+$ ]] || { fail 'invalid compositor signature'; exit 1; }
+if [[ -n ${HYPRLAND_INSTANCE_SIGNATURE:-} && $HYPRLAND_INSTANCE_SIGNATURE != "$signature" ]]; then fail 'environment refers to a different compositor'; exit 1; fi
+export HYPRLAND_INSTANCE_SIGNATURE=$signature
+ipc() {
+ local result
+ result=$(hyprctl "$@") || { fail "IPC failed: $*"; return 1; }
+ case $1 in
+ dispatch|reload) [[ $result == ok ]] || { fail "IPC rejected: $*: $result"; return 1; } ;;
+ --batch) [[ -n $result && -z $(sed '/^[[:space:]]*$/d; /^ok$/d' <<<"$result") ]] || { fail "batch rejected: $result"; return 1; } ;;
+ esac
+ printf '%s\n' "$result"
+}
+read_desktop() {
+ monitors=$(ipc monitors -j) || return
+ workspaces=$(ipc workspaces -j) || return
+ jq -e 'type=="array" and length>0 and all(.[]; (.name|type)=="string" and (.focused|type)=="boolean" and ((.activeWorkspace.id|type)=="number" and .activeWorkspace.id==(.activeWorkspace.id|floor)) and (.activeWorkspace.name|type)=="string" and (.specialWorkspace.id|type)=="number") and ([.[]|select(.focused)]|length)==1' <<<"$monitors" >/dev/null || { fail 'malformed monitor JSON'; return 1; }
+ jq -e 'type=="array" and all(.[]; ((.id|type)=="number" and .id==(.id|floor)) and (.name|type)=="string" and (.monitor|type)=="string" and (.windows|type)=="number") and ([.[].id]|length)==([.[].id]|unique|length)' <<<"$workspaces" >/dev/null || { fail 'malformed workspace JSON'; return 1; }
+}
+read_desktop
+state_dir=$runtime/hypr-remote
+rules_dir=$HOME/.local/state/hypr-remote
+state=$state_dir/state.json
+fragment=$rules_dir/workspaces.conf
+# Private state and lock directory; status also takes the lock, but never changes IPC state.
+for dir in "$state_dir" "$rules_dir"; do
+ [[ ! -L $dir ]] || { fail "symlink directory: $dir"; exit 1; }
+ if [[ -e $dir ]]; then [[ -d $dir && -O $dir ]] || { fail "directory not owned by user: $dir"; exit 1; }; else mkdir -p "$dir"; fi
+ chmod 700 "$dir"
+done
+[[ ! -L $state && ! -L $fragment && ! -L $state_dir/lock ]] || { fail 'symlink state, fragment or lock refused'; exit 1; }
+exec 9>"$state_dir/lock"
+flock -x 9
+# Re-read after acquiring the lock: another invocation might have completed.
+read_desktop
+saved=''
+valid_state=true
+if [[ -e $state ]]; then
+ saved=$(cat "$state")
+ if ! jq -e 'type=="object" and .version==1 and (.instance|type)=="string" and (.monitors|type)=="array" and (.focus|IN("DP-1","DP-2","DP-3")) and (.window|type)=="string" and (.window=="" or (.window|test("^0x[0-9a-fA-F]+$"))) and all(.monitors[]; (.name|IN("DP-1","DP-2","DP-3")) and (.activeWorkspace.id|type)=="number" and .activeWorkspace.id==(.activeWorkspace.id|floor) and .activeWorkspace.id!=0 and (.activeWorkspace.name|type)=="string" and .activeWorkspace.name!="agent" and (.activeWorkspace.name|test("^[^\\t\\r\\n]+$"))) and ([.monitors[].name]|sort)==["DP-1","DP-2","DP-3"]' <<<"$saved" >/dev/null; then
+  valid_state=false
+  if [[ $mode != recover && $mode != startup ]]; then fail "invalid snapshot; preserve $state; use hypr-remote recover"; exit 1; fi
+ fi
+fi
+placement() {
+ local target=$1
+ jq -e --arg target "$target" '[.[]|select(.id>=1 and .id<=9)] as $w | ($w|length)==9 and all($w[]; .monitor == (if $target=="remote" then "DP-1" elif .id<=3 then "DP-1" elif .id<=6 then "DP-2" else "DP-3" end))' <<<"$workspaces" >/dev/null
+}
+has_monitors() {
+ local mon
+ for mon in DP-1 DP-2 DP-3; do jq -e --arg mon "$mon" 'any(.[]; .name==$mon)' <<<"$monitors" >/dev/null || { fail "missing output $mon; snapshot retained; retry off when it returns"; return 1; }; done
+}
+if [[ $mode == status ]]; then
+ if [[ -n $saved && $(jq -r .instance <<<"$saved") != "$signature" ]]; then result=stale
+ elif placement remote && [[ -n $saved && -e $fragment ]]; then result=remote
+ elif placement normal && [[ -z $saved && ! -e $fragment ]]; then result=normal
+ else result=partial; fi
+ printf '%s\n' "$result"
+ jq -r '.[]|select(.id>=1 and .id<=9)|"\(.id) → \(.monitor)"' <<<"$workspaces"
+ exit 0
+fi
+if [[ $mode == startup ]]; then
+ # No stale address or saved visibility ever applied in a new compositor.
+ if [[ $valid_state == true && -n $saved && $(jq -r .instance <<<"$saved") == "$signature" ]]; then exit 0; fi
+ if [[ ! -e $fragment && -z $saved ]]; then exit 0; fi
+ mode=recover
+fi
+if [[ $mode != recover && -n $saved && $(jq -r .instance <<<"$saved") != "$signature" ]]; then
+ fail 'stale compositor snapshot; use hypr-remote recover for canonical placement without saved focus'; exit 1
+fi
+require_numbered() {
+ jq -e '[.[]|select(.id>=1 and .id<=9)]|length==9' <<<"$workspaces" >/dev/null || { fail 'numbered persistent workspaces 1–9 must exist'; return 1; }
+}
+if [[ $mode != recover ]]; then has_monitors; require_numbered; fi
+atomic() {
+ local path=$1 content=$2 tmp
+ tmp=$(mktemp "${path}.XXXXXX") || return
+ printf '%s\n' "$content" >"$tmp" || { rm -f "$tmp"; return 1; }
+ mv -f -- "$tmp" "$path"
+}
+reload_rules() {
+ ipc reload >/dev/null || return
+ local errors
+ errors=$(ipc configerrors) || return
+ [[ -z $errors ]] || { fail "configuration errors: $errors"; return 1; }
+}
+move_all() {
+ local target=$1 commands='' i mon
+ for i in {1..9}; do
+  if [[ $target == remote ]]; then mon=DP-1; else mon=DP-$(((i-1)/3+1)); fi
+  commands+="dispatch moveworkspacetomonitor $i $mon;"
+ done
+ ipc --batch "${commands%;}" >/dev/null || return
+ read_desktop || return
+ placement "$target" || { fail "placement verification failed ($target)"; return 1; }
+}
+select_saved() {
+ local mon id name address clients focus visible
+ while IFS=$'\t' read -r mon id name; do
+  # Empty named workspaces may disappear on entry; select a numbered fallback.
+  if ! jq -e --argjson id "$id" --arg mon "$mon" 'any(.[]; .id==$id and .monitor==$mon)' <<<"$workspaces" >/dev/null; then
+   id=$(( (${mon#DP-}-1)*3+1 )); name=$id
+  fi
+  ipc dispatch focusmonitor "$mon" >/dev/null || return
+  if [[ $id -gt 0 ]]; then ipc dispatch workspace "$id" >/dev/null || return
+  else ipc dispatch workspace "name:$name" >/dev/null || return; fi
+ done < <(jq -r '.monitors[]|[.name,.activeWorkspace.id,.activeWorkspace.name]|@tsv' <<<"$saved")
+ focus=$(jq -r .focus <<<"$saved")
+ ipc dispatch focusmonitor "$focus" >/dev/null || return
+ read_desktop || return
+ address=$(jq -r .window <<<"$saved")
+ visible=$(jq -r --arg focus "$focus" '.[]|select(.name==$focus)|.activeWorkspace.id' <<<"$monitors")
+ if [[ $address =~ ^0x[0-9a-fA-F]+$ && $address != 0x0 ]]; then
+  clients=$(ipc clients -j) || return
+  jq -e 'type=="array" and all(.[]; (.address|type)=="string" and (.workspace.id|type)=="number")' <<<"$clients" >/dev/null || { fail 'malformed client JSON'; return 1; }
+  # Never reveal a different workspace (especially agent) to recover old focus.
+  if jq -e --arg address "$address" --argjson visible "$visible" 'any(.[]; .address==$address and .workspace.id==$visible and .workspace.name!="agent")' <<<"$clients" >/dev/null; then
+   ipc dispatch focuswindow "address:$address" >/dev/null || return
+  fi
+ fi
+ read_desktop || return
+ while IFS=$'\t' read -r mon id; do
+  if ! jq -e --argjson id "$id" --arg mon "$mon" 'any(.[]; .id==$id and .monitor==$mon)' <<<"$workspaces" >/dev/null; then id=$(( (${mon#DP-}-1)*3+1 )); fi
+  jq -e --arg mon "$mon" --argjson id "$id" 'any(.[]; .name==$mon and .activeWorkspace.id==$id)' <<<"$monitors" >/dev/null || { fail "visible workspace restoration failed on $mon"; return 1; }
+ done < <(jq -r '.monitors[]|[.name,.activeWorkspace.id]|@tsv' <<<"$saved")
+ jq -e --arg focus "$focus" 'any(.[]; .name==$focus and .focused)' <<<"$monitors" >/dev/null || { fail 'focus restoration failed'; return 1; }
+}
+restore() {
+ rm -f -- "$fragment" || return
+ reload_rules || return
+ move_all normal || return
+ if [[ -n $saved ]]; then select_saved || return; fi
+ read_desktop || return
+ placement normal || return
+ # Reload removes placeholder persistence; selecting original desktops destroys empty ones.
+ if jq -e 'any(.[]; (.name=="remote-idle-DP-2" or .name=="remote-idle-DP-3"))' <<<"$workspaces" >/dev/null; then
+  fail 'placeholder still exists; recovery state retained'; return 1
+ fi
+ rm -f -- "$state"
+}
+if [[ $mode == recover ]]; then
+ # Copy evidence first; leave the original recovery marker until verified success.
+ if [[ -e $state ]]; then cp -- "$state" "$state_dir/stale-$(date +%s)-$$.json"; fi
+ saved=''
+ rm -f -- "$fragment"
+ # Stale override cleanup must not depend on all physical outputs being present.
+ reload_rules
+ read_desktop
+ has_monitors
+ require_numbered
+ move_all normal
+ for mon in DP-1 DP-2 DP-3; do ipc dispatch focusmonitor "$mon" >/dev/null; ipc dispatch workspace "$(( (${mon#DP-}-1)*3+1 ))" >/dev/null; done
+ ipc dispatch focusmonitor DP-1 >/dev/null
+ read_desktop
+ placement normal || { fail 'canonical recovery placement incomplete'; exit 1; }
+ for mon in DP-1 DP-2 DP-3; do
+  expected=$(( (${mon#DP-}-1)*3+1 ))
+  jq -e --arg mon "$mon" --argjson expected "$expected" 'any(.[]; .name==$mon and .activeWorkspace.id==$expected)' <<<"$monitors" >/dev/null || { fail "canonical recovery selection incomplete on $mon"; exit 1; }
+ done
+ jq -e 'any(.[]; .name=="DP-1" and .focused)' <<<"$monitors" >/dev/null || { fail 'canonical recovery focus incomplete'; exit 1; }
+ if jq -e 'any(.[]; (.name=="remote-idle-DP-2" or .name=="remote-idle-DP-3"))' <<<"$workspaces" >/dev/null; then fail 'canonical recovery placeholder cleanup incomplete'; exit 1; fi
+ rm -f -- "$state"
+ printf 'normal (canonical recovery; no saved focus used)\n'
+ exit 0
+fi
+if [[ $mode == off ]]; then
+ if [[ -z $saved ]]; then
+  if placement normal && [[ ! -e $fragment ]]; then printf 'normal\n'; exit 0; fi
+  fail 'no snapshot; use hypr-remote recover for canonical recovery'; exit 1
+ fi
+ restore
+ printf 'normal\n'
+ exit 0
+fi
+if [[ -n $saved ]]; then
+ if placement remote && [[ -e $fragment ]] && jq -e 'all(.[]; if .name=="DP-2" or .name=="DP-3" then .activeWorkspace.name==("remote-idle-"+.name) else true end)' <<<"$monitors" >/dev/null; then printf 'remote\n'; exit 0; fi
+ fail 'incomplete transition; run hypr-remote off before retrying on'; exit 1
+fi
+[[ ! -e $fragment ]] || { fail 'orphan override; run hypr-remote recover'; exit 1; }
+jq -e 'all(.[]; .specialWorkspace.id==0 and .activeWorkspace.name!="agent")' <<<"$monitors" >/dev/null || { fail 'close visible special/agent workspace before on'; exit 1; }
+jq -e 'all(.[]; .name!="remote-idle-DP-2" and .name!="remote-idle-DP-3")' <<<"$workspaces" >/dev/null || { fail 'placeholder name already in use'; exit 1; }
+window=$(ipc activewindow -j)
+jq -e 'type=="object" and ((has("address")|not) or (.address|type)=="string")' <<<"$window" >/dev/null || { fail 'malformed activewindow JSON'; exit 1; }
+saved=$(jq -n --arg signature "$signature" --argjson monitors "$monitors" --argjson window "$window" '{version:1,instance:$signature,monitors:[$monitors[]|select(.name|IN("DP-1","DP-2","DP-3"))],focus:($monitors[]|select(.focused)|.name),window:($window.address//"")}')
+atomic "$state" "$saved"
+# Any failed entry is rolled back; unsuccessful rollback retains the original snapshot.
+entry_failure() {
+ local rc=$?
+ trap - EXIT INT TERM
+ if [[ $rc != 0 ]]; then
+  printf 'hypr-remote: entry failed; attempting restoration\n' >&2
+  restore || printf 'hypr-remote: restoration incomplete; keep %s and retry off\n' "$state" >&2
+ fi
+ exit "$rc"
+}
+trap entry_failure EXIT
+trap 'exit 130' INT
+trap 'exit 143' TERM
+for mon in DP-2 DP-3; do
+ ipc dispatch focusmonitor "$mon" >/dev/null
+ ipc dispatch workspace "name:remote-idle-$mon" >/dev/null
+ read_desktop
+ jq -e --arg mon "$mon" 'any(.[]; .name==$mon and .activeWorkspace.name==("remote-idle-"+$mon))' <<<"$monitors" >/dev/null
+ jq -e --arg mon "$mon" 'any(.[]; .name==("remote-idle-"+$mon) and .monitor==$mon and .windows==0)' <<<"$workspaces" >/dev/null
+ done
+rules='# Generated by hypr-remote. Removed by off/startup; do not edit.'
+for i in {1..9}; do
+ default=false; [[ $i != 1 ]] || default=true
+ rules+=$'\n'"workspace = $i, monitor:DP-1, persistent:true, default:$default"
+done
+for mon in DP-2 DP-3; do rules+=$'\n'"workspace = name:remote-idle-$mon, monitor:$mon, persistent:true, default:true"; done
+atomic "$fragment" "$rules"
+reload_rules
+move_all remote
+ipc dispatch focusmonitor DP-1 >/dev/null
+original=$(jq -r '.monitors[]|select(.name=="DP-1")|.activeWorkspace.id' <<<"$saved")
+if [[ $original -ge 1 && $original -le 9 ]]; then ipc dispatch workspace "$original" >/dev/null; else ipc dispatch workspace 1 >/dev/null; fi
+read_desktop
+jq -e 'all(.[]; if .name=="DP-2" or .name=="DP-3" then .activeWorkspace.name==("remote-idle-"+.name) else true end)' <<<"$monitors" >/dev/null
+trap - EXIT INT TERM
+printf 'remote\n'

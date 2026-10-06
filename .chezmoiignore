@@ -42,3 +42,6 @@ powertoys-keyboard-manager.json
 .local/bin/power-mode
 .local/bin/power-brightness
 {{ end }}
+
+# Remote workspace helper acceptance tests; never deploy to ~/tests.
+tests/hypr-remote/
