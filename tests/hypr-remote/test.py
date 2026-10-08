@@ -2,8 +2,8 @@ import json, os, pathlib, subprocess, tempfile, unittest, concurrent.futures
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 SCRIPT=ROOT/'private_dot_local/bin/executable_hypr-remote'
 FAKE=r'''#!/usr/bin/env python3
-import json,os,pathlib,sys,time
-p=pathlib.Path(os.environ['FAKE_STATE']); s=json.loads(p.read_text()); a=sys.argv[1:]
+import json,os,pathlib,sys,time,fcntl
+p=pathlib.Path(os.environ['FAKE_STATE']); lock=open(str(p)+'.lock','a'); fcntl.flock(lock,fcntl.LOCK_EX); s=json.loads(p.read_text()); a=sys.argv[1:]
 if os.environ.get('FAIL_IPC'): sys.exit(1)
 if os.environ.get('BAD_JSON'): print('broken'); sys.exit(0)
 if a==['instances','-j']:
@@ -19,6 +19,7 @@ def dispatch(d,arg):
   for m in s['monitors']: m['focused']=m['name']==arg
  elif d=='workspace':
   if os.environ.get('NOOP_SELECT'): return
+  if os.environ.get('NOOP_ENTRY_SELECT') and not arg.startswith('name:') and (pathlib.Path(os.environ['HOME'])/'.local/state/hypr-remote/workspaces.conf').exists(): return
   if arg.startswith('name:'):
    n=arg[5:]; w=next((w for w in s['workspaces'] if w['name']==n),None)
    if not w:
@@ -28,7 +29,12 @@ def dispatch(d,arg):
   m['activeWorkspace']={'id':w['id'],'name':w['name']}
   for x in s['monitors']: x['focused']=x==m
  elif d=='moveworkspacetomonitor':
-  wid,mon=arg.split();w=next(w for w in s['workspaces'] if w['id']==int(wid));old=w['monitor'];w['monitor']=mon
+  wid,mon=arg.split();w=next(w for w in s['workspaces'] if (w['name']==wid[5:] if wid.startswith('name:') else w['id']==int(wid)))
+  if w['name']=='agent' and (os.environ.get('FAIL_AGENT_MOVE') or (os.environ.get('FAIL_AGENT_DISPATCH') and a[0]!='reload')): raise ValueError('agent move failed')
+  if w['name']=='agent' and os.environ.get('NOOP_AGENT_MOVE'): return
+  old=w['monitor']
+  if old==mon: return
+  w['monitor']=mon
   for m in s['monitors']:
    if m['name']==old and m['activeWorkspace']['id']==w['id']:
     replacement=next((x for x in s['workspaces'] if x['monitor']==old and x!=w),None)
@@ -54,6 +60,9 @@ try:
   if remote and any(m['name'] in ('DP-2','DP-3') and m['activeWorkspace']['name']!='remote-idle-'+m['name'] for m in s['monitors']): s['visible_history'].append(['agent'])
   for w in list(s['workspaces']):
    if 1<=w['id']<=9: dispatch('moveworkspacetomonitor',str(w['id'])+' '+('DP-1' if remote else 'DP-'+str((w['id']-1)//3+1)))
+  if any(w['name']=='agent' for w in s['workspaces']): dispatch('moveworkspacetomonitor','name:agent '+('DP-1' if remote and 'workspace = name:agent, monitor:DP-1' in frag.read_text() else 'DP-2'))
+  if remote and os.environ.get('REVEAL_AGENT_ON_RELOAD'):
+   agent=next(w for w in s['workspaces'] if w['name']=='agent'); next(m for m in s['monitors'] if m['name']=='DP-1')['activeWorkspace']={'id':agent['id'],'name':'agent'}
   save();print('ok');sys.exit(0)
  if a[0]=='configerrors':save();print('');sys.exit(0)
  if a[0] in ('monitors','workspaces','clients'):save();print(json.dumps(s[a[0]]));sys.exit(0)
@@ -78,11 +87,12 @@ class Tests(unittest.TestCase):
  def fragment(self):return self.base/'.local/state/hypr-remote/workspaces.conf'
  def assert_normal(self):
   self.assertTrue(all(w['monitor']==f'DP-{(w["id"]-1)//3+1}' for w in self.desktop()['workspaces'] if 1<=w['id']<=9))
+  self.assertEqual(next(w['monitor'] for w in self.desktop()['workspaces'] if w['name']=='agent'),'DP-2')
  def test_roundtrip_repeat_snapshot_and_agent(self):
   self.run_cmd('on'); saved=self.state().read_bytes();self.run_cmd('on');self.assertEqual(saved,self.state().read_bytes())
   d=self.desktop();self.assertTrue(all(w['monitor']=='DP-1' for w in d['workspaces'] if 1<=w['id']<=9))
   self.assertTrue(all('agent' not in row for row in d['visible_history']))
-  self.assertEqual(next(w['monitor'] for w in d['workspaces'] if w['name']=='agent'),'DP-2')
+  self.assertEqual(next(w['monitor'] for w in d['workspaces'] if w['name']=='agent'),'DP-1')
   self.assertIn('remote',self.run_cmd('status').stdout)
   self.run_cmd('off');self.run_cmd('off');self.assert_normal();self.assertFalse(self.state().exists());self.assertFalse(self.fragment().exists())
   self.assertEqual(self.desktop()['monitors'],self.initial['monitors'])
@@ -111,11 +121,10 @@ class Tests(unittest.TestCase):
   with concurrent.futures.ThreadPoolExecutor(2) as pool:
    results=list(pool.map(lambda _: self.run_cmd('on',RELOAD_DELAY='.1'),range(2)))
   self.run_cmd('off');self.assertEqual(self.desktop()['monitors'],self.initial['monitors'])
- def test_visible_agent_special_and_placeholder_collision_refused(self):
-  for kind in ('agent','special','collision'):
+ def test_visible_special_and_placeholder_collision_refused(self):
+  for kind in ('special','collision'):
    d=json.loads(json.dumps(self.initial))
-   if kind=='agent':d['monitors'][1]['activeWorkspace']={'id':-1337,'name':'agent'}
-   elif kind=='special':d['monitors'][0]['specialWorkspace']={'id':-99,'name':'special:scratchpad'}
+   if kind=='special':d['monitors'][0]['specialWorkspace']={'id':-99,'name':'special:scratchpad'}
    else:d['workspaces'].append({'id':-200,'name':'remote-idle-DP-2','monitor':'DP-2','windows':0,'ispersistent':False})
    self.data.write_text(json.dumps(d));self.run_cmd('on',False);self.assertFalse(self.state().exists())
  def test_ambiguous_compositor_refused_without_mutation(self):
@@ -153,4 +162,31 @@ class Tests(unittest.TestCase):
  def test_startup_stale_fragment_removes_rules_without_old_focus(self):
   self.run_cmd('on');self.run_cmd('startup',FAKE_INSTANCE='new',HYPRLAND_INSTANCE_SIGNATURE='new');self.assert_normal();self.assertFalse(self.fragment().exists());self.assertFalse(self.state().exists())
   calls=self.desktop()['calls'];self.assertFalse(any(c[:2]==['dispatch','focuswindow'] for c in calls))
+ def test_visible_agent_entry_restores_saved_agent_and_window_focus(self):
+  d=self.desktop();d['monitors'][1]['activeWorkspace']={'id':-1337,'name':'agent'};d['clients'][0]['workspace']={'id':-1337,'name':'agent'};self.data.write_text(json.dumps(d));original=d['monitors']
+  self.run_cmd('on');self.assertTrue(all(m['activeWorkspace']['name']!='agent' for m in self.desktop()['monitors']))
+  saved=self.state().read_bytes();self.run_cmd('on');self.assertEqual(saved,self.state().read_bytes())
+  self.run_cmd('off');self.assert_normal();self.assertEqual(self.desktop()['monitors'],original)
+  self.assertTrue(any(c[:2]==['dispatch','focuswindow'] for c in self.desktop()['calls']))
+ def test_agent_can_be_selected_remote_and_survives_reload(self):
+  self.run_cmd('on')
+  subprocess.run(['hyprctl','dispatch','workspace','name:agent'],env=self.env,check=True,capture_output=True)
+  subprocess.run(['hyprctl','reload'],env=self.env,check=True,capture_output=True)
+  self.assertEqual(next(m['activeWorkspace']['name'] for m in self.desktop()['monitors'] if m['name']=='DP-1'),'agent')
+  self.assertIn('agent → DP-1',self.run_cmd('status').stdout)
+  self.run_cmd('off');self.assert_normal();self.assertEqual(self.desktop()['monitors'],self.initial['monitors'])
+ def test_wrong_agent_placement_is_partial(self):
+  self.run_cmd('on');d=self.desktop();next(w for w in d['workspaces'] if w['name']=='agent')['monitor']='DP-2';self.data.write_text(json.dumps(d))
+  self.assertIn('partial',self.run_cmd('status').stdout);self.run_cmd('on',False);self.run_cmd('off');self.assert_normal()
+ def test_agent_move_failures_retain_recovery_state(self):
+  self.run_cmd('on');self.run_cmd('off',False,FAIL_AGENT_MOVE='1');self.assertTrue(self.state().exists());self.run_cmd('off');self.assert_normal()
+  self.run_cmd('on');self.run_cmd('off',False,NOOP_AGENT_MOVE='1');self.assertTrue(self.state().exists());self.run_cmd('off');self.assert_normal()
+ def test_missing_agent_rejected_before_entry(self):
+  d=self.desktop();d['workspaces']=[w for w in d['workspaces'] if w['name']!='agent'];self.data.write_text(json.dumps(d));self.run_cmd('on',False);self.assertFalse(self.state().exists())
+ def test_failed_entry_selection_does_not_report_success_or_leave_agent_visible(self):
+  self.run_cmd('on',False,REVEAL_AGENT_ON_RELOAD='1',NOOP_ENTRY_SELECT='1')
+  self.assert_normal();self.assertEqual(self.desktop()['monitors'],self.initial['monitors']);self.assertFalse(self.state().exists())
+ def test_agent_dispatch_failure_and_ineffective_entry_detected(self):
+  self.run_cmd('on',False,FAIL_AGENT_DISPATCH='1');self.assertTrue(self.state().exists());self.run_cmd('off');self.assert_normal()
+  self.run_cmd('on',False,NOOP_AGENT_MOVE='1');self.assert_normal();self.assertFalse(self.state().exists())
 if __name__=='__main__': unittest.main()
