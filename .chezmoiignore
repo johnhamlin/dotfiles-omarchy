@@ -1,6 +1,4 @@
 # Always ignored
-# Repository-only acceptance tests and documentation; never deploy to ~/tests.
-tests/tmux-workflow/
 .config/nvim/lazy-lock.json
 packages-explicit.txt
 packages-aur.txt
