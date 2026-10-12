@@ -1,0 +1,169 @@
+#!/usr/bin/env python3
+"""Render ccmux state into tmux options; never read or publish prompt text."""
+import collections
+import http.client
+import json
+import os
+import re
+import subprocess
+import sys
+import urllib.request
+
+RANK = {'unknown': 0, 'idle': 1, 'working': 2, 'waiting': 3}
+AGENTS = {'codex': 'Codex', 'claude': 'Claude', 'cursor': 'Cursor',
+          'opencode': 'OpenCode', 'pi': 'Pi', 'copilot': 'Copilot', 'gemini': 'Gemini'}
+ATTENTION = {'permission': 'approval', 'plan': 'plan', 'question': 'question'}
+
+def indicators(agents, panes, available=True):
+    chosen = {}
+    for agent in agents:
+        if not isinstance(agent, dict):
+            continue
+        pane = agent.get('tmuxPane')
+        if not isinstance(pane, str) or pane not in panes:
+            continue
+        state = agent.get('status')
+        state = state if isinstance(state, str) and state in RANK else 'unknown'
+        old = chosen.get(pane)
+        if old is None or RANK[state] > RANK[old[0]]:
+            chosen[pane] = (state, agent)
+    labels = {p: ('', '') for p in panes}
+    counts = {w: collections.Counter() for w in panes.values()}
+    for pane, (state, agent) in chosen.items():
+        name = AGENTS.get(str(agent.get('agentType')), 'Agent')
+        detail = ATTENTION.get(str(agent.get('attentionType')), 'input')
+        text = {'waiting': '! ' + detail, 'working': '● working',
+                'idle': '○ idle', 'unknown': '? unknown'}[state]
+        labels[pane] = (state, name + ' ' + text)
+        counts[panes[pane]][state] += 1
+    symbols = [('waiting', '!'), ('working', '●'), ('idle', '○'), ('unknown', '?')]
+    windows = {w: ' '.join(symbol + str(c[state]) for state, symbol in symbols if c[state])
+               for w, c in counts.items()}
+    total = collections.Counter(state for state, agent in chosen.values())
+    if not available:
+        summary = '#[fg=#565f89]agents offline'
+    elif total['waiting']:
+        summary = '#[fg=#e0af68,bold]! ' + str(total['waiting']) + ' need you'
+    elif total['working']:
+        summary = '#[fg=#7aa2f7]● ' + str(total['working']) + ' working'
+    elif total:
+        summary = '#[fg=#565f89]○ ' + str(sum(total.values())) + ' idle'
+        if total['unknown']:
+            summary = '#[fg=#565f89]? agent state unknown'
+    else:
+        summary = ''
+    return labels, windows, summary
+
+def tmux(*args):
+    # Only address an existing server explicitly. Never create a default server.
+    socket = os.environ.get('TMUX', '').split(',')[0]
+    if not socket:
+        raise RuntimeError('run inside tmux')
+    return subprocess.run(['tmux', '-S', socket, *args], check=True,
+                          capture_output=True, text=True, timeout=2).stdout.rstrip('\n')
+
+def fetch():
+    try:
+        opener = urllib.request.build_opener(urllib.request.ProxyHandler({}))
+        with opener.open('http://127.0.0.1:2269/sessions', timeout=.6) as response:
+            data = json.load(response)['sessions']
+        if not isinstance(data, list):
+            raise ValueError('invalid sessions')
+        return data, True
+    except (OSError, ValueError, KeyError, TypeError, http.client.HTTPException):
+        return [], False
+
+def belongs_to_pane(pid, pane_pid):
+    """Match a live process tree, never just a reusable tmux pane number."""
+    if not isinstance(pid, int) or pid <= 1:
+        return False
+    for _ in range(64):
+        try:
+            with open('/proc/' + str(pid) + '/stat') as handle:
+                fields = handle.read().rsplit(')', 1)[1].split()
+            if fields[0] == 'Z':
+                return False
+            if pid == pane_pid:
+                return True
+            pid = int(fields[1])
+            if pid <= 1:
+                return False
+        except (OSError, ValueError, IndexError):
+            return False
+    return False
+
+def verified_agents(agents, pids):
+    return [a for a in agents if isinstance(a, dict)
+            and isinstance(a.get('tmuxPane'), str)
+            and a['tmuxPane'] in pids
+            and belongs_to_pane(a.get('pid'), pids[a['tmuxPane']])]
+
+def refresh():
+    rows = tmux('list-panes', '-a', '-F',
+                '#{pane_id}\t#{window_id}\t#{@agent_state}\t#{@agent_label}\t#{@agent_summary}\t#{pane_pid}').splitlines()
+    panes, old_panes, old_windows, pids = {}, {}, {}, {}
+    for row in rows:
+        parts = row.split('\t')
+        if len(parts) != 6:
+            continue
+        pane, window, state, label, summary, pid = parts
+        panes[pane] = window
+        pids[pane] = int(pid)
+        old_panes[pane] = (state, label)
+        old_windows[window] = summary
+    agents, available = fetch()
+    labels, windows, summary = indicators(verified_agents(agents, pids), panes, available)
+    commands = []
+    def change(scope, target, key, value):
+        if commands:
+            commands.append(';')
+        commands.extend(['set-option', scope, '-t', target, key, value])
+    for pane, (state, label) in labels.items():
+        old_state, old_label = old_panes[pane]
+        if old_state != state:
+            change('-p', pane, '@agent_state', state)
+        if old_label != label:
+            change('-p', pane, '@agent_label', label)
+    for window, value in windows.items():
+        if old_windows[window] != value:
+            change('-w', window, '@agent_summary', value)
+    if commands:
+        tmux(*commands)
+    print(summary, end='')
+
+def next_waiting(session, current, client):
+    if not re.fullmatch(r'\$\d+', session) or not re.fullmatch(r'%\d+', current):
+        raise ValueError('invalid tmux target')
+    # Resolve only windows in the requesting client's session, never another view.
+    rows = tmux('list-panes', '-s', '-t', session, '-F', '#{pane_id}\t#{window_id}\t#{pane_pid}').splitlines()
+    panes = {p: w for p, w, pid in (row.split('\t') for row in rows)}
+    pids = {p: int(pid) for p, w, pid in (row.split('\t') for row in rows)}
+    clients = [row.split('\t') for row in tmux('list-clients', '-F',
+               '#{client_name}\t#{session_id}\t#{window_id}').splitlines()]
+    if not any(c == client and s == session for c, s, w in clients):
+        raise ValueError('requesting client changed session')
+    agents, available = fetch()
+    labels, _, _ = indicators(verified_agents(agents, pids), panes, available)
+    waiting = [p for p in panes if labels[p][0] == 'waiting']
+    if not waiting:
+        tmux('display-message', '-c', client, 'No agents need input' if available else 'Agent tracking offline')
+        return
+    target = waiting[(waiting.index(current) + 1) % len(waiting)] if current in waiting else waiting[0]
+    if any(c != client and s == session for c, s, w in clients):
+        tmux('display-message', '-c', client, 'Shared session: use the agent picker to avoid moving another client')
+        return
+    tmux('select-window', '-t', session + ':' + panes[target])
+    if any(c != client and w == panes[target] for c, s, w in clients):
+        tmux('display-message', '-c', client, 'Agent needs input here; pane focus is shared with another client')
+        return
+    tmux('select-pane', '-t', session + ':' + panes[target] + '.' + target)
+
+if __name__ == '__main__':
+    try:
+        if len(sys.argv) == 5 and sys.argv[1] == 'next':
+            next_waiting(sys.argv[2], sys.argv[3], sys.argv[4])
+        else:
+            refresh()
+    except (OSError, RuntimeError, ValueError, subprocess.SubprocessError):
+        if len(sys.argv) == 1:
+            print('#[fg=#565f89]agents unavailable', end='')
