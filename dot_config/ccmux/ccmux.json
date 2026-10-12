@@ -1,0 +1,8 @@
+{
+  "tmuxSocket": "personal",
+  "theme": "tokyo-night",
+  "showPreview": true,
+  "statusBar": {
+    "enabled": false
+  }
+}
