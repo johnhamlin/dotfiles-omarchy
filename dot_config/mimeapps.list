@@ -76,12 +76,16 @@ application/vnd.ms-powerpoint.addin.macroEnabled.12=libreoffice-impress.desktop
 application/vnd.ms-powerpoint.presentation.macroEnabled.12=libreoffice-impress.desktop
 application/vnd.ms-powerpoint.template.macroEnabled.12=libreoffice-impress.desktop
 application/vnd.ms-powerpoint.slideshow.macroEnabled.12=libreoffice-impress.desktop
+x-scheme-handler/grokbot=grok-bot.desktop
+x-scheme-handler/sand=grok-bot.desktop
 
 [Added Associations]
 x-scheme-handler/mailto=userapp-Thunderbird-5ENQR3.desktop;
 x-scheme-handler/mid=userapp-Thunderbird-5ENQR3.desktop;
 message/rfc822=userapp-Thunderbird-5ENQR3.desktop;
 x-scheme-handler/net.thunderbird=userapp-Thunderbird-7KDQR3.desktop;
+x-scheme-handler/grokbot=grok-bot.desktop;
+x-scheme-handler/sand=grok-bot.desktop;
 
 [Removed Associations]
 application/octet-stream=outlook-o365.desktop;
