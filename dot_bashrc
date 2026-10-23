@@ -20,7 +20,7 @@ fi
 [[ -f ~/.local/share/omarchy/default/bash/rc ]] && source ~/.local/share/omarchy/default/bash/rc
 
 # Pi
-export PATH="/home/john/.local/share/mise/installs/node/24.14.1/bin:$PATH"
+export PATH="/home/john/.local/share/mise/installs/node/lts/bin:$PATH"
 
 # =============================================================================
 # Interactive niceties, ported from the pwn.college dojo bash setup
