@@ -1,0 +1,18 @@
+[Desktop Entry]
+Name=Cursor
+Comment=The AI Code Editor.
+GenericName=Text Editor
+Exec={{ .chezmoi.homeDir }}/Applications/Cursor.AppImage %F
+Icon=co.anysphere.cursor
+Type=Application
+StartupNotify=false
+StartupWMClass=Cursor
+Categories=TextEditor;Development;IDE;
+MimeType=application/x-cursor-workspace;
+Actions=new-empty-window;
+Keywords=cursor;
+
+[Desktop Action new-empty-window]
+Name=New Empty Window
+Exec={{ .chezmoi.homeDir }}/Applications/Cursor.AppImage --new-window %F
+Icon=co.anysphere.cursor
