@@ -1,0 +1,8 @@
+{
+    "window.autoDetectColorScheme": true,
+    "cursor.composer.queueMessageDefaultBehavior": "steer",
+    "cursor.composer.queueManualSendBehavior2": "steer",
+    "cursor.composer.conversationDensity": "compact-ungrouped",
+    "vscode-neovim.neovimExecutablePaths.linux": "/usr/bin/nvim",
+    "vscode-neovim.neovimInitVimPaths.linux": "/home/john/.config/Cursor/User/nvim-init.lua"
+}
