@@ -1,0 +1,13 @@
+#!/usr/bin/python3
+import re
+import sys
+
+original = sys.stdin.read()
+updated, count = re.subn(
+    r'("password-store"\s*:\s*)"[^"]*"',
+    r'\1"gnome-libsecret"',
+    original,
+)
+if count != 1:
+    sys.exit("Expected exactly one existing password-store setting; leaving argv unchanged")
+sys.stdout.write(updated)
