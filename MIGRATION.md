@@ -151,7 +151,7 @@ chezmoi-managed configs source; Omarchy's own installer is never run. Full desig
 
 Then reboot into the SDDM autologin session.
 
-## Config ownership (mirror of ~/notes/CLAUDE.md)
+## Config ownership (mirror of ~/notes/AGENTS.md)
 
 - **chezmoi-owned** (edit source, apply, commit to branch `omarchy`):
   `~/.config/hypr/hyprland.conf`, `monitors.conf`, `hypridle.conf`, all

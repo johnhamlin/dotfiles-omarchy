@@ -11,5 +11,5 @@ ExecStart=%h/.local/bin/pwn-code-sync
 # The dojo container is up only while a challenge is running. Do NOT add
 # Restart= here: retrying against a box that is simply switched off achieves
 # nothing, and hammering an ssh chain on a timer is exactly what jammed the
-# work-laptop sshd (see notes/CLAUDE.md). The next daily run is soon enough.
+# work-laptop sshd (see notes/AGENTS.md). The next daily run is soon enough.
 TimeoutStartSec=10min

@@ -4,7 +4,9 @@ This file provides guidance to Claude Code (claude.ai/code) when working with co
 
 ## Overview
 
-This is a LazyVim configuration for Neovim running on CachyOS + HyDE. The config extends LazyVim with custom plugins and integrations.
+This is a LazyVim configuration for Neovim running on CachyOS with a pinned Omarchy desktop layer. The config extends LazyVim with custom plugins and integrations.
+
+Chezmoi owns this configuration. Edit source files under `~/.local/share/chezmoi/dot_config/nvim/` on the `omarchy` branch, then apply only the corresponding targets under `~/.config/nvim/`. Do not edit deployed files first or use `chezmoi add` to capture them. Read `~/.claude/skills/omarchy/SKILL.md` before changes.
 
 ## Key Commands
 
@@ -13,8 +15,9 @@ This is a LazyVim configuration for Neovim running on CachyOS + HyDE. The config
 stylua --check lua/
 stylua lua/
 
-# Track changes in chezmoi after editing
-chezmoi add ~/.config/nvim/<file>
+# Preview and apply only the file whose chezmoi source you edited
+chezmoi diff ~/.config/nvim/<file>
+chezmoi apply ~/.config/nvim/<file>
 
 # Reload config without restarting (theme changes auto-reload)
 :Lazy reload
@@ -72,10 +75,10 @@ AI: claudecode, copilot | Languages: typescript, angular, ember, go, rust, pytho
 
 ## Adding New Plugins
 
-1. Create `lua/plugins/<name>.lua` returning a spec table
+1. Create `~/.local/share/chezmoi/dot_config/nvim/lua/plugins/<name>.lua` returning a spec table
 2. Check for keymap conflicts with `:Lazy keys` and existing bindings
 3. Consider lazy-loading (`lazy = true`, `ft`, `cmd`, `keys`, `event`)
-4. Run `chezmoi add ~/.config/nvim/lua/plugins/<name>.lua`
+4. Run `chezmoi diff ~/.config/nvim/lua/plugins/<name>.lua`, then `chezmoi apply ~/.config/nvim/lua/plugins/<name>.lua`
 
 ## External Dependencies
 

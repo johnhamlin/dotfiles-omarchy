@@ -15,7 +15,7 @@ description: >
 (untagged commit `f4378f0d`) as a manually pinned desktop layer, migrated from
 HyDE on 2026-07-14. The upstream skill this file replaces assumes a stock
 install; following it here breaks the machine's config management. Authoritative references:
-`~/notes/omarchy-migration-2026-07.md`, `~/notes/CLAUDE.md` (ownership map).
+`~/notes/omarchy-migration-2026-07.md`, `~/notes/AGENTS.md` (ownership map).
 
 ## Rule 0 — chezmoi owns the config layer
 

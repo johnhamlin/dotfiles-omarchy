@@ -54,3 +54,10 @@ function load-api-keys --description "Load API keys from 1Password"
         echo "Failed to load OPENAI_API_KEY" >&2
     end
 end
+
+# opencode
+fish_add_path /home/john/.opencode/bin
+
+# >>> grok installer >>>
+fish_add_path $HOME/.grok/bin
+# <<< grok installer <<<
