@@ -1,6 +1,6 @@
-# CLAUDE.md
+# AGENTS.md
 
-This file provides guidance to Claude Code (claude.ai/code) when working with code in this repository.
+This file provides shared guidance to coding agents working with this Neovim configuration.
 
 ## Overview
 
@@ -11,9 +11,10 @@ Chezmoi owns this configuration. Edit source files under `~/.local/share/chezmoi
 ## Key Commands
 
 ```bash
-# Lua formatting (must pass before commits)
-stylua --check lua/
-stylua lua/
+# Lua formatting: run in the chezmoi source tree, never the deployed config.
+# Use the installed Mason formatter (formatting must pass before commits).
+(cd ~/.local/share/chezmoi/dot_config/nvim && ~/.local/share/nvim/mason/bin/stylua --check lua/)
+(cd ~/.local/share/chezmoi/dot_config/nvim && ~/.local/share/nvim/mason/bin/stylua lua/)
 
 # Preview and apply only the file whose chezmoi source you edited
 chezmoi diff ~/.config/nvim/<file>
