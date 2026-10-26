@@ -14,6 +14,10 @@ matches:
   # Simple text replacement
   - trigger: ":fcw"
     replace: "give me a prompt to kickoff subagent driven development in a fresh context window"
+  - trigger: "ggmail"
+    replace: "johnhamlin@gmail.com"
+  - trigger: "jjmail"
+    replace: "john@jellifish.shop"
 
   # NOTE: espanso uses YAML to define matches, so pay attention to the indentation!
 
