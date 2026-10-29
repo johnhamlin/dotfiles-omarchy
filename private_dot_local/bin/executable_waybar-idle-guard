@@ -1,0 +1,261 @@
+#!/usr/bin/env python3
+"""Waybar idle blockers and session-only, non-destructive OLED protection."""
+import collections
+import fcntl
+import hashlib
+import html
+import json
+import os
+from pathlib import Path
+import re
+import signal
+import subprocess
+import sys
+import time
+
+BASE = Path.home() / '.config/hypr/hypridle.conf'
+RUNTIME = Path(os.environ.get('XDG_RUNTIME_DIR', f'/run/user/{os.getuid()}')) / 'waybar-idle-guard'
+UNIT = 'waybar-idle-guard.service'
+
+
+def run(*args, check=True):
+    return subprocess.run(args, check=check, capture_output=True, text=True, timeout=8)
+
+
+def protected_config(source):
+    # Deliberately support the local flat config only; do not silently miss includes.
+    if re.search(r'^\s*source\s*=', source, re.M):
+        raise ValueError('Included hypridle configs are not supported')
+    if not re.search(r'^\s*general\s*{\s*$', source, re.M) or not re.search(r'^\s*listener\s*{\s*$', source, re.M):
+        raise ValueError('Expected general and listener blocks in hypridle config')
+    source = re.sub(r'^\s*ignore_wayland_inhibit\s*=.*$', '', source, flags=re.M)
+    source = re.sub(r'^\s*ignore_inhibit\s*=.*$', '', source, flags=re.M)
+    source = re.sub(r'(^\s*general\s*{\s*$)', r'\1\n    ignore_wayland_inhibit = true', source, flags=re.M)
+    return re.sub(r'(^\s*listener\s*{\s*$)', r'\1\n    ignore_inhibit = true', source, flags=re.M)
+
+
+def dbus_blockers(log):
+    active = collections.Counter()
+    count = 0
+    for line in log.splitlines():
+        event = re.search(r'ScreenSaver inhibit: (true|false|[01]) dbus message from (.*?) \(owner: (.*?)\) with content (.*)', line)
+        if event:
+            enabled, app, owner, reason = event.groups()
+            key = (owner, app, reason)
+            if enabled in ('1', 'true'):
+                active[key] += 1
+            elif active[key]:
+                active[key] -= 1
+        gone = re.search(r'App with owner (.*?) disconnected', line)
+        if gone:
+            active = collections.Counter({k: v for k, v in active.items() if k[0] != gone[1]})
+        locks = re.search(r'Inhibit locks: (\d+)', line)
+        if locks:
+            count = int(locks[1])
+    return [f'{app}: {reason}' for (_, app, reason), n in active.items() if n], count
+
+
+def system_blockers(rows):
+    return [f'{who} (PID {pid}): {why}' for what, who, why, mode, uid, pid in rows
+            if 'idle' in what.split(':') and mode in ('block', 'block-weak')]
+
+
+def render(blockers, protected, errors):
+    if errors:
+        cls, text, heading = 'error', '󰀦', 'Idle protection needs attention'
+    elif protected:
+        cls, text, heading = 'protected', '󰒃', 'OLED protection ON — application inhibitors ignored'
+    elif blockers:
+        cls, text, heading = 'blocked', f'󰛐 {len(blockers)}', 'Screen idle is blocked'
+    else:
+        cls, text, heading = 'clear', '󰍹', 'No detected screen-idle blockers'
+    lines = [heading, *errors]
+    if blockers:
+        lines += ['', 'Requests (ignored)' if protected else 'Blockers:', *blockers]
+    lines += ['', 'Click: ' + ('respect app inhibitors' if protected else 'enable OLED protection'),
+              '5 min screensaver / 15 min screens off; no auto-lock or suspend.',
+              'Toggle restarts idle timers. Protection resets at logout/reboot.',
+              'Browser titles identify windows, NOT the responsible tab.']
+    return {'text': text, 'class': cls, 'tooltip': html.escape('\n'.join(lines))}
+
+
+def pids():
+    result = run('pgrep', '-u', str(os.getuid()), '-x', 'hypridle', check=False)
+    if result.returncode not in (0, 1):
+        raise RuntimeError('Cannot enumerate hypridle processes')
+    return [int(p) for p in result.stdout.split()]
+
+
+def identity(pid):
+    proc = Path('/proc') / str(pid)
+    return (proc / 'stat').read_text().split(') ', 1)[1].split()[19]
+
+
+def digest(path):
+    return hashlib.sha256(path.read_bytes()).hexdigest()
+
+
+def managed_state():
+    running = pids()
+    if not running:
+        raise RuntimeError('hypridle is stopped — screens will not idle')
+    if len(running) != 1:
+        raise RuntimeError('Multiple hypridle processes; state is ambiguous')
+    state = json.loads((RUNTIME / 'state.json').read_text())
+    pid = running[0]
+    config = RUNTIME / ('protected.conf' if state['protected'] else 'normal.conf')
+    args = (Path('/proc') / str(pid) / 'cmdline').read_bytes().split(b'\0')
+    if (pid != state['pid'] or identity(pid) != state['start'] or
+            str(config).encode() not in args or digest(config) != state['hash']):
+        raise RuntimeError('hypridle is not running the verified widget config')
+    if digest(BASE) != state['base_hash']:
+        raise RuntimeError('Base idle config changed; click to restart with current settings')
+    return state
+
+
+def status():
+    blockers, errors, protected = [], [], False
+    if (RUNTIME / 'adoption-error').exists():
+        errors.append((RUNTIME / 'adoption-error').read_text())
+    try:
+        clients = json.loads(run('hyprctl', '-j', 'clients').stdout)
+        if not isinstance(clients, list):
+            raise ValueError('Invalid clients response')
+        blockers += [f"{c['class']} (PID {c['pid']}): {c['title']}" for c in clients if c['inhibitingIdle']]
+    except Exception as exc:
+        errors.append(f'Hyprland detection failed: {exc}')
+    try:
+        data = json.loads(run('busctl', '--json=short', 'call', 'org.freedesktop.login1',
+                              '/org/freedesktop/login1', 'org.freedesktop.login1.Manager', 'ListInhibitors').stdout)
+        blockers += system_blockers(data['data'][0])
+    except Exception as exc:
+        errors.append(f'logind detection failed: {exc}')
+    try:
+        state = managed_state()
+        protected = state['protected']
+        log = (RUNTIME / 'hypridle.log').read_text(errors='replace')
+        if 'Using dbus path' not in log or 'Another service is already providing' in log:
+            raise RuntimeError('D-Bus inhibitor tracking unavailable')
+        dbus, count = dbus_blockers(log)
+        blockers += dbus
+        if count and not dbus and not blockers:
+            blockers.append('hypridle reports an unattributed idle inhibitor')
+    except Exception as exc:
+        errors.append(f'Idle daemon/tracking unavailable: {exc}')
+    return render(blockers, protected, errors)
+
+
+def stop_daemon():
+    run('systemctl', '--user', 'stop', UNIT, check=False)
+    # Respect any existing session launch; never touch other users' daemons.
+    for pid in pids():
+        os.kill(pid, signal.SIGTERM)
+    deadline = time.monotonic() + 4
+    while pids() and time.monotonic() < deadline:
+        time.sleep(.1)
+    if pids():
+        raise RuntimeError('hypridle did not stop; refusing to launch a duplicate')
+
+
+def start_daemon(protected):
+    source = BASE.read_text()
+    content = protected_config(source) if protected else source
+    config = RUNTIME / ('protected.conf' if protected else 'normal.conf')
+    config.write_text(content)
+    (RUNTIME / 'hypridle.log').write_text('')
+    run('systemctl', '--user', 'reset-failed', UNIT, check=False)
+    run('systemd-run', '--user', '--collect', '--unit=' + UNIT,
+        '--property=PartOf=graphical-session.target',
+        '--property=StandardOutput=append:' + str(RUNTIME / 'hypridle.log'),
+        '--property=StandardError=inherit', '/usr/bin/hypridle', '-c', str(config))
+    deadline = time.monotonic() + 4
+    while time.monotonic() < deadline:
+        running = pids()
+        log = (RUNTIME / 'hypridle.log').read_text(errors='replace')
+        if len(running) == 1 and 'Using dbus path' in log:
+            if any(s in log for s in ('[ERR]', '[CRITICAL]', 'Another service is already providing')):
+                raise RuntimeError('hypridle startup error; see ' + str(RUNTIME / 'hypridle.log'))
+            pid = running[0]
+            state = {'pid': pid, 'start': identity(pid), 'hash': digest(config),
+                     'base_hash': digest(BASE), 'protected': protected}
+            (RUNTIME / 'state.json').write_text(json.dumps(state))
+            managed_state()
+            return
+        time.sleep(.1)
+    raise RuntimeError('hypridle did not become ready; see ' + str(RUNTIME / 'hypridle.log'))
+
+
+def change_mode(mode):
+    RUNTIME.mkdir(mode=0o700, exist_ok=True)
+    with (RUNTIME / 'toggle.lock').open('w') as lock:
+        fcntl.flock(lock, fcntl.LOCK_EX)
+        if mode == 'adopt':
+            session = os.environ.get('HYPRLAND_INSTANCE_SIGNATURE', 'unknown-session')
+            attempted = RUNTIME / 'adoption-attempted'
+            if attempted.exists() and attempted.read_text() == session:
+                return
+            attempted.write_text(session)
+        try:
+            current = managed_state()['protected']
+            if mode == 'adopt':
+                return  # Multiple bars may start watchers simultaneously.
+        except Exception:
+            current = False
+        protected = not current if mode == 'toggle' else mode == 'protect'
+        # Validate before stopping the working daemon.
+        if protected:
+            protected_config(BASE.read_text())
+        stop_daemon()
+        try:
+            start_daemon(protected)
+        except Exception:
+            stop_daemon()
+            start_daemon(False)
+            raise
+        (RUNTIME / 'adoption-error').unlink(missing_ok=True)
+    if mode == 'adopt':
+        return
+    run('notify-send', 'OLED protection ' + ('ON' if protected else 'OFF'),
+        'Apps remain open. Idle countdown restarted. ' +
+        ('Screens off after 15 minutes idle.' if protected else 'Apps may prevent screen idle again.'), check=False)
+
+
+def watch():
+    # A failed takeover must still produce red status, never a restart loop.
+    for _ in range(40):
+        if pids():
+            try:
+                managed_state()
+            except Exception:
+                try:
+                    change_mode('adopt')
+                except Exception as exc:
+                    RUNTIME.mkdir(mode=0o700, exist_ok=True)
+                    (RUNTIME / 'adoption-error').write_text(f'Idle daemon takeover failed: {exc}')
+            break
+        time.sleep(.25)
+    while True:
+        print(json.dumps(status()), flush=True)
+        time.sleep(3)
+
+
+def main():
+    if len(sys.argv) == 1:
+        print(json.dumps(status()))
+        return
+    if sys.argv[1:] == ['watch']:
+        # Waybar is started alongside hypridle at login. Adopt only a RUNNING
+        # daemon, once; never undo the user's deliberate idle-off toggle.
+        watch()
+        return
+    if sys.argv[1:] not in (['toggle'], ['protect'], ['normal']):
+        raise SystemExit('Usage: waybar-idle-guard [watch|toggle|protect|normal]')
+    try:
+        change_mode(sys.argv[1])
+    except Exception as exc:
+        run('notify-send', '-u', 'critical', 'OLED protection could not change', str(exc), check=False)
+        raise
+
+
+if __name__ == '__main__':
+    main()
