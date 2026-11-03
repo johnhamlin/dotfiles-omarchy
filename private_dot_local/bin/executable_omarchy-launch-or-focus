@@ -1,0 +1,26 @@
+#!/bin/bash
+
+# omarchy:summary=Launch an app or focus an existing window matching a pattern
+# omarchy:args=<window-pattern> <launch-command>
+
+# Local shadow of $OMARCHY_PATH/bin/omarchy-launch-or-focus
+# (Omarchy f4378f0d, sha256 54d1a99fb28a37fb18bab0644e1fb910f70f502b975281646e863059e4ab6021).
+# Hyprland 0.57: focuswindow is hl.dsp.focus({ window = ... }).
+# ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-port from the new
+# original whenever the Omarchy pin moves (tests check the hash above).
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+
+if (($# == 0)); then
+  echo "Usage: omarchy-launch-or-focus [window-pattern] [launch-command]"
+  exit 1
+fi
+
+WINDOW_PATTERN="$1"
+LAUNCH_COMMAND="${2:-"uwsm-app -- $WINDOW_PATTERN"}"
+WINDOW_ADDRESS=$(hyprctl clients -j | jq -r --arg p "$WINDOW_PATTERN" '.[]|select((.class|test("\\b" + $p + "\\b";"i")) or (.title|test("\\b" + $p + "\\b";"i")))|.address' | head -n1)
+
+if [[ -n $WINDOW_ADDRESS ]]; then
+  hypr_ipc dispatch "hl.dsp.focus({ window = $(hypr_lua_str "address:$WINDOW_ADDRESS") })"
+else
+  eval exec setsid $LAUNCH_COMMAND
+fi

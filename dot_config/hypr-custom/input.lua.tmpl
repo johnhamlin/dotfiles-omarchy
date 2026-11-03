@@ -1,0 +1,36 @@
+-- Managed by chezmoi (template).
+hl.config({
+  input = {
+    kb_layout = "us",
+    kb_options = "compose:ralt", -- right Alt = Compose (caps is keyd-owned); emoji sequences in ~/.XCompose
+    follow_mouse = 1,
+    sensitivity = 0.3,
+    repeat_rate = 40,
+    repeat_delay = 600,
+{{- if eq .formFactor "laptop" }}
+    touchpad = {
+      natural_scroll = true,
+      scroll_factor = 0.4,
+    },
+{{- end }}
+  },
+})
+
+hl.config({
+  misc = {
+    key_press_enables_dpms = true,
+    mouse_move_enables_dpms = true,
+  },
+})
+
+hl.config({
+  cursor = {
+    no_hardware_cursors = {{ if eq .formFactor "desktop" }}true{{ else }}false{{ end }},
+  },
+})
+{{- if eq .formFactor "laptop" }}
+
+-- Terminal touchpad scroll rules
+hl.window_rule({ match = { class = "(Alacritty|kitty)" }, scroll_touchpad = 1.5 })
+hl.window_rule({ match = { class = "com.mitchellh.ghostty" }, scroll_touchpad = 0.2 })
+{{- end }}

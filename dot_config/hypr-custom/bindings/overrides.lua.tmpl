@@ -1,0 +1,162 @@
+-- Managed by chezmoi (template).
+-- ═══════════════════════════════════════════════════════════════════════
+-- John's keymap layer — overrides on top of Omarchy's default keymap
+-- ═══════════════════════════════════════════════════════════════════════
+--
+-- Omarchy's four default binding modules (media, clipboard, tiling-v2,
+-- utilities) load before this file; this file is the delta.
+-- Rationale and audit: ~/notes/keybindings-audit-2026-08-12.md
+--
+-- THE ONE RULE: duplicate binds STACK (both fire). Every combo Omarchy binds
+-- that should mean something else here is unbound FIRST. hl.unbind matches the
+-- key string with case and spaces ignored but modifier ORDER significant, so
+-- each unbind spells its modifiers exactly as the Omarchy module does.
+--
+-- AFTER MOVING THE OMARCHY PIN, run:  ~/.local/bin/hypr-binds-check
+--
+-- Loaded after bindings/apps.lua and kept last because of the passthrough
+-- submap at the bottom.
+local compat = require("dispatch-compat")
+
+
+-- ─── Tiling: vim-style focus (SUPER + HJKL) ──────────────────────────
+-- Costs us Omarchy's SUPER+J (togglesplit), SUPER+K (keybindings menu) and
+-- SUPER+L (dwindle<->scrolling toggle). Replacements: togglesplit moves to
+-- SUPER+CTRL+J, the keybindings menu to SUPER+CTRL+K. The scrolling-layout
+-- toggle is not rebound — SUPER+ALT+L is free if you ever want it.
+hl.unbind("SUPER + J")
+hl.unbind("SUPER + K")
+hl.unbind("SUPER + L")
+hl.bind("SUPER + H", hl.dsp.focus({ direction = "l" }), { description = "Move focus left" })
+hl.bind("SUPER + J", hl.dsp.focus({ direction = "d" }), { description = "Move focus down" })
+hl.bind("SUPER + K", hl.dsp.focus({ direction = "u" }), { description = "Move focus up" })
+hl.bind("SUPER + L", hl.dsp.focus({ direction = "r" }), { description = "Move focus right" })
+hl.bind("SUPER + CTRL + J", hl.dsp.layout("togglesplit"), { description = "Toggle window split" })
+
+-- Swap with vim keys. Omarchy only ships the arrow-key versions (still live).
+hl.bind("SUPER + SHIFT + H", hl.dsp.window.swap({ direction = "l" }), { description = "Swap window left" })
+hl.bind("SUPER + SHIFT + J", hl.dsp.window.swap({ direction = "d" }), { description = "Swap window down" })
+hl.bind("SUPER + SHIFT + K", hl.dsp.window.swap({ direction = "u" }), { description = "Swap window up" })
+hl.bind("SUPER + SHIFT + L", hl.dsp.window.swap({ direction = "r" }), { description = "Swap window right" })
+
+-- Close window. Omarchy's SUPER+W is left bound as a harmless second way out.
+hl.bind("SUPER + Q", hl.dsp.window.close(), { description = "Close window" })
+
+-- Fullscreen semantics are deliberately inverted vs Omarchy: the everyday key
+-- is the tiled/bordered one, and true client fullscreen is reserved for games
+-- (Elden Ring under gamescope needs `fullscreen 0`). See ~/notes/elden-ring-hdr-pause.md.
+hl.unbind("SUPER + F")
+hl.unbind("SUPER + CTRL + F")
+hl.bind("SUPER + F", compat.fullscreen_state(2, 0), { description = "Fullscreen (tiled)" })
+hl.bind("SUPER + CTRL + F", hl.dsp.window.fullscreen({ mode = "fullscreen" }), { description = "Fullscreen for games" })
+
+-- Layout selection, scoped to the active workspace only (not general:layout).
+-- Omarchy's own toggle only cycles dwindle<->scrolling and would drop master.
+hl.bind("SUPER + M", hl.dsp.exec_cmd("hypr-workspace-layout master"), { description = "Master layout (this workspace)" })
+hl.bind("SUPER + D", hl.dsp.exec_cmd("hypr-workspace-layout dwindle"), { description = "Dwindle layout (this workspace)" })
+
+-- Omarchy menu replaces the unused move-to-root shortcut (2026-10-01).
+-- movetoroot requires DWINDLE; it errors under master (verified 0.56.1).
+hl.unbind("SUPER + CTRL + SPACE")
+hl.bind("SUPER + CTRL + SPACE", hl.dsp.exec_cmd("omarchy-menu"), { description = "Omarchy menu" })
+
+
+-- ─── Comma / period cluster: workspace + group navigation ────────────
+-- SUPER+,/. walk workspaces on the focused monitor; SUPER+SHIFT+,/. walk
+-- windows inside a group. This claims the whole comma cluster, so Omarchy's
+-- five mako binds there are unbound — the notification family lives on
+-- semicolon instead (below), laid out isomorphically to Omarchy's comma
+-- scheme so upstream additions map across mechanically.
+hl.unbind("SUPER + COMMA")
+hl.unbind("SUPER + SHIFT + COMMA")
+hl.unbind("SUPER + CTRL + COMMA")
+hl.unbind("SUPER + ALT + COMMA")
+hl.unbind("SUPER + SHIFT + ALT + COMMA")
+hl.bind("SUPER + COMMA", hl.dsp.focus({ workspace = "m-1" }), { description = "Previous workspace on monitor" })
+hl.bind("SUPER + PERIOD", hl.dsp.focus({ workspace = "m+1" }), { description = "Next workspace on monitor" })
+hl.bind("SUPER + SHIFT + COMMA", hl.dsp.group.prev(), { description = "Previous window in group" })
+hl.bind("SUPER + SHIFT + PERIOD", hl.dsp.group.next(), { description = "Next window in group" })
+
+-- Send the window to the monitor on the left/right, following it. Unlike
+-- workspace m±1 this does NOT wrap: at the end monitor the window stays put.
+-- Layout here is DP-3 (x=0) | DP-1 (x=1440) | DP-2 (x=4000).
+-- Distinct from SUPER+SHIFT+ALT+arrows, which move the whole WORKSPACE
+-- between monitors rather than a single window.
+-- Nothing in the default keymap binds SUPER+CTRL+SHIFT+H/L, so no unbind.
+hl.bind("SUPER + CTRL + SHIFT + H", hl.dsp.window.move({ monitor = "l" }), { description = "Move window to left monitor" })
+hl.bind("SUPER + CTRL + SHIFT + L", hl.dsp.window.move({ monitor = "r" }), { description = "Move window to right monitor" })
+
+-- Notifications — mako. Same modifier layout as Omarchy's comma family.
+hl.bind("SUPER + SEMICOLON", hl.dsp.exec_cmd("makoctl dismiss"), { description = "Dismiss last notification" })
+hl.bind("SUPER + SHIFT + SEMICOLON", hl.dsp.exec_cmd("makoctl dismiss --all"), { description = "Dismiss all notifications" })
+hl.bind("SUPER + CTRL + SEMICOLON", hl.dsp.exec_cmd("omarchy-toggle-notification-silencing"), { description = "Toggle silencing notifications" })
+hl.bind("SUPER + ALT + SEMICOLON", hl.dsp.exec_cmd("makoctl invoke"), { description = "Invoke last notification" })
+hl.bind("SUPER + SHIFT + ALT + SEMICOLON", hl.dsp.exec_cmd("makoctl restore"), { description = "Restore last notification" })
+
+
+-- ─── Terminal, menus, and top bar ────────────────────────────────────
+-- Reclaim stock SPACE chords; SHIFT+ESCAPE remains a menu alias.
+hl.unbind("SUPER + SHIFT + SPACE")
+hl.unbind("SUPER + ALT + SPACE")
+hl.bind("SUPER + SHIFT + SPACE", hl.dsp.exec_cmd([[rofi -no-config -show window -matching fuzzy -window-format "{t}" -p "Windows" -theme {{ .chezmoi.homeDir }}/.config/rofi/window-picker.rasi]]), { description = "Find open window (all workspaces)" })
+-- Direct terminal -> SSH avoids a local tmux layer. Laptop setup is separate.
+hl.bind("SUPER + SHIFT + RETURN", hl.dsp.exec_cmd("uwsm-app -- /home/john/.local/bin/tmux-remote tp.tuna-celsius.ts.net"), { description = "SSH terminal to ThinkPad" })
+hl.bind("SUPER + SHIFT + ESCAPE", hl.dsp.exec_cmd("omarchy-menu"), { description = "Omarchy menu" })
+hl.bind("SUPER + ALT + SPACE", hl.dsp.exec_cmd("omarchy-toggle-waybar"), { description = "Toggle top bar" })
+
+-- Omarchy's SUPER+K keybindings menu was taken by vim focus-up.
+hl.bind("SUPER + CTRL + K", hl.dsp.exec_cmd("omarchy-menu-keybindings"), { description = "Search keybindings" })
+
+-- Theme shortcuts; the wallpaper picker moved off CTRL+SPACE above.
+hl.bind("SUPER + CTRL + SHIFT + W", hl.dsp.exec_cmd("omarchy-theme-bg-next"), { description = "Next theme background" })
+-- W for wallpaper; four modifiers keep this rare action out of the way.
+hl.bind("SUPER + CTRL + ALT + SHIFT + W", hl.dsp.exec_cmd("omarchy-menu background"), { description = "Wallpaper picker" })
+hl.bind("SUPER + CTRL + SHIFT + T", hl.dsp.exec_cmd("omarchy-menu theme"), { description = "Theme menu" })
+
+-- Power button locks rather than opening the power menu.
+hl.unbind("XF86PowerOff")
+hl.bind("XF86PowerOff", hl.dsp.exec_cmd("loginctl lock-session"), { locked = true, description = "Lock screen" })
+
+
+-- ─── Appearance policy ───────────────────────────────────────────────
+-- The transparency toggle would fight the opacity rules in windowrules/.
+-- Omarchy's gaps and square-aspect toggles on SHIFT/CTRL+BACKSPACE stay.
+hl.unbind("SUPER + BACKSPACE")
+
+
+-- ─── Screenshots: hyprshot, not omarchy-capture-screenshot ───────────
+-- Deliberate — the stock satty flow is not wanted here.
+hl.unbind("PRINT")
+hl.bind("PRINT", hl.dsp.exec_cmd("hyprshot -m region"), { description = "Screenshot" })
+hl.bind("SUPER + SHIFT + PRINT", hl.dsp.exec_cmd("{{ .chezmoi.homeDir }}/.local/bin/shot2agent"), { description = "Screenshot to agent inbox" })
+
+
+-- ─── Wifi: absolute path to the local shadow is load-bearing ─────────
+-- ~/.local/bin/omarchy-launch-wifi runs wlctl on NetworkManager. Omarchy's
+-- stock script runs impala, which D-Bus-autostarts iwd — two supplicants on
+-- the ath12k card wedged the firmware on 2026-07-15 (reboot-only recovery).
+-- The absolute path removes any dependence on session PATH order.
+hl.unbind("SUPER + CTRL + W")
+hl.bind("SUPER + CTRL + W", hl.dsp.exec_cmd("{{ .chezmoi.homeDir }}/.local/bin/omarchy-launch-wifi"), { description = "Wifi controls" })
+
+
+-- ─── Gaming / display (this machine only) ────────────────────────────
+hl.bind("SUPER + CTRL + G", hl.dsp.exec_cmd("gaming-mode"), { description = "Toggle game mode" })
+hl.bind("SUPER + CTRL + P", hl.dsp.exec_cmd("game-pause"), { description = "Pause/resume game (Elden Ring)" })
+hl.bind("SUPER + SHIFT + P", hl.dsp.exec_cmd("hdr-mode"), { description = "Toggle HDR mode (DP-1 only)" })
+{{ if eq .formFactor "laptop" }}
+
+-- ─── Laptop-only hardware ────────────────────────────────────────────
+hl.bind("SUPER + SHIFT + I", hl.dsp.exec_cmd("toggle-internal-keyboard"), { description = "Toggle internal keyboard" })
+{{ end }}
+
+-- ─── Passthrough submap ──────────────────────────────────────────────
+-- Disables all Hyprland keybinds so keypresses flow to the focused
+-- window. Use for xfreerdp3 / VMs / anything that wants full keyboard
+-- capture. Toggle with SUPER+F12.
+--
+-- Stuck? From a TTY or SSH:  hyprctl dispatch 'hl.dsp.submap("reset")'
+hl.bind("SUPER + F12", hl.dsp.submap("passthrough"))
+hl.define_submap("passthrough", function()
+  hl.bind("SUPER + F12", hl.dsp.submap("reset"))
+end)

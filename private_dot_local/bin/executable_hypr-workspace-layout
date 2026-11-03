@@ -6,8 +6,13 @@
 # omarchy-hyprland-workspace-layout-toggle, but that only cycles
 # dwindle <-> scrolling and so cannot reach master at all.
 #
-# This writes a runtime `workspace` rule, so like Omarchy's toggle it does
-# NOT survive `hyprctl reload` — the workspace falls back to general:layout.
+# This adds a runtime workspace rule, so like Omarchy's toggle it does NOT
+# survive `hyprctl reload` — the workspace falls back to general:layout.
+# Hyprland 0.57 merges rules with the same workspace string, so repeated
+# calls replace the layout instead of stacking rules.
+
+set -euo pipefail
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
 
 layout="${1:?usage: hypr-workspace-layout <master|dwindle|scrolling>}"
 
@@ -20,6 +25,10 @@ master | dwindle | scrolling) ;;
 esac
 
 ws=$(hyprctl activeworkspace -j | jq -r '.id')
-hyprctl keyword workspace "$ws, layout:$layout" >/dev/null
+[[ $ws =~ ^-?[0-9]+$ ]] || {
+  echo "hypr-workspace-layout: unexpected workspace id '$ws'" >&2
+  exit 1
+}
+hypr_ipc eval "hl.workspace_rule({ workspace = \"$ws\", layout = \"$layout\" })"
 
 notify-send -u low "󱂬    Workspace $ws layout: $layout"

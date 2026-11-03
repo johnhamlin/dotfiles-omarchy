@@ -39,7 +39,6 @@ powertoys-keyboard-manager.json
 {{ end }}
 
 {{ if ne .formFactor "laptop" }}
-.local/bin/power-mode
 .local/bin/power-brightness
 {{ end }}
 
@@ -48,3 +47,6 @@ tests/hypr-remote/
 
 # Personal failed-pane regression tests; never deploy to ~/tests.
 tests/tmux-retention/
+
+# Lua migration acceptance tests stay in source.
+tests/hypr-lua/

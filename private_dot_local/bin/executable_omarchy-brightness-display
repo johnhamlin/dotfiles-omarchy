@@ -1,0 +1,23 @@
+#!/bin/bash
+
+# omarchy:summary=Adjust brightness on the most likely display device.
+# omarchy:args=<+N%|N%-|N%|off|on>
+# omarchy:examples=omarchy brightness display +5% | omarchy brightness display 5%- | omarchy brightness display 50% | omarchy brightness display off | omarchy brightness display on
+
+# Local wrapper for $OMARCHY_PATH/bin/omarchy-brightness-display
+# (Omarchy f4378f0d, sha256 62e6d7655258c875a81a31c345614bffb854a7f5db6f2a10e848090c5de3dc93).
+# Hyprland 0.57: `hyprctl dispatch dpms off` is a Lua syntax error, and the
+# original sends its output to /dev/null, so screens would silently stay on
+# after lock (omarchy-system-lock) and at the 15-minute hypridle timeout.
+# Only off/on are handled here; brightness steps run the pinned original.
+# ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-check whenever the
+# Omarchy pin moves (tests check the hash above).
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+
+case ${1:-} in
+  off) dpms_action=disable ;;
+  on) dpms_action=enable ;;
+  *) exec "${OMARCHY_PATH:-$HOME/.local/share/omarchy}/bin/omarchy-brightness-display" "$@" ;;
+esac
+
+hypr_ipc dispatch "hl.dsp.dpms({ action = \"$dpms_action\" })"

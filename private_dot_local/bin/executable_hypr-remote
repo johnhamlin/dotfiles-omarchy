@@ -2,6 +2,8 @@
 # Consolidate numbered workspaces and the dedicated agent desktop for remote use.
 set -euo pipefail
 umask 077
+# Hyprland 0.57: dispatch and eval take Lua; hypr_lua_str quotes values.
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
 fail() { printf 'hypr-remote: %s\n' "$*" >&2; return 1; }
 mode=${1:-status}
 case "$mode" in on|off|status|startup|recover) ;; *) fail 'usage: hypr-remote on|off|status|recover (startup is internal)'; exit 2 ;; esac
@@ -20,8 +22,7 @@ ipc() {
  local result
  result=$(hyprctl "$@") || { fail "IPC failed: $*"; return 1; }
  case $1 in
- dispatch|reload) [[ $result == ok ]] || { fail "IPC rejected: $*: $result"; return 1; } ;;
- --batch) [[ -n $result && -z $(sed '/^[[:space:]]*$/d; /^ok$/d' <<<"$result") ]] || { fail "batch rejected: $result"; return 1; } ;;
+ dispatch|eval|reload) [[ $result == ok ]] || { fail "IPC rejected: $*: $result"; return 1; } ;;
  esac
  printf '%s\n' "$result"
 }
@@ -35,7 +36,7 @@ read_desktop
 state_dir=$runtime/hypr-remote
 rules_dir=$HOME/.local/state/hypr-remote
 state=$state_dir/state.json
-fragment=$rules_dir/workspaces.conf
+fragment=$rules_dir/workspaces.lua
 # Private state and lock directory; status also takes the lock, but never changes IPC state.
 for dir in "$state_dir" "$rules_dir"; do
  [[ ! -L $dir ]] || { fail "symlink directory: $dir"; exit 1; }
@@ -99,15 +100,18 @@ reload_rules() {
  errors=$(ipc configerrors) || return
  [[ -z $errors ]] || { fail "configuration errors: $errors"; return 1; }
 }
+focus_monitor() { ipc dispatch "hl.dsp.focus({ monitor = $(hypr_lua_str "$1") })" >/dev/null; }
+focus_workspace() { ipc dispatch "hl.dsp.focus({ workspace = $(hypr_lua_str "$1") })" >/dev/null; }
 move_all() {
- local target=$1 commands='' i mon
+ local target=$1 chunk='' i mon
+ # One eval runs every move; any failed move makes the reply an error.
  for i in {1..9}; do
   if [[ $target == remote ]]; then mon=DP-1; else mon=DP-$(((i-1)/3+1)); fi
-  commands+="dispatch moveworkspacetomonitor $i $mon;"
+  chunk+="hl.dispatch(hl.dsp.workspace.move({ workspace = \"$i\", monitor = \"$mon\" }))"$'\n'
  done
  if [[ $target == remote ]]; then mon=DP-1; else mon=DP-2; fi
- commands+="dispatch moveworkspacetomonitor name:agent $mon;"
- ipc --batch "${commands%;}" >/dev/null || return
+ chunk+="hl.dispatch(hl.dsp.workspace.move({ workspace = \"name:agent\", monitor = \"$mon\" }))"
+ ipc eval "$chunk" >/dev/null || return
  read_desktop || return
  placement "$target" || { fail "placement verification failed ($target)"; return 1; }
 }
@@ -118,12 +122,13 @@ select_saved() {
   if ! jq -e --argjson id "$id" --arg mon "$mon" 'any(.[]; .id==$id and .monitor==$mon)' <<<"$workspaces" >/dev/null; then
    id=$(( (${mon#DP-}-1)*3+1 )); name=$id
   fi
-  ipc dispatch focusmonitor "$mon" >/dev/null || return
-  if [[ $id -gt 0 ]]; then ipc dispatch workspace "$id" >/dev/null || return
-  else ipc dispatch workspace "name:$name" >/dev/null || return; fi
- done < <(jq -r '.monitors[]|[.name,.activeWorkspace.id,.activeWorkspace.name]|@tsv' <<<"$saved")
+  focus_monitor "$mon" || return
+  if [[ $id -gt 0 ]]; then focus_workspace "$id" || return
+  else focus_workspace "name:$name" || return; fi
+ # Not @tsv: it doubles backslashes. Saved names never contain tab, CR or LF.
+ done < <(jq -r '.monitors[]|[.name,(.activeWorkspace.id|tostring),.activeWorkspace.name]|join("\t")' <<<"$saved")
  focus=$(jq -r .focus <<<"$saved")
- ipc dispatch focusmonitor "$focus" >/dev/null || return
+ focus_monitor "$focus" || return
  read_desktop || return
  address=$(jq -r .window <<<"$saved")
  visible=$(jq -r --arg focus "$focus" '.[]|select(.name==$focus)|.activeWorkspace.id' <<<"$monitors")
@@ -132,7 +137,7 @@ select_saved() {
   jq -e 'type=="array" and all(.[]; (.address|type)=="string" and (.workspace.id|type)=="number")' <<<"$clients" >/dev/null || { fail 'malformed client JSON'; return 1; }
   # Focus a saved window only on the restored visible workspace.
   if jq -e --arg address "$address" --argjson visible "$visible" 'any(.[]; .address==$address and .workspace.id==$visible)' <<<"$clients" >/dev/null; then
-   ipc dispatch focuswindow "address:$address" >/dev/null || return
+   ipc dispatch "hl.dsp.focus({ window = $(hypr_lua_str "address:$address") })" >/dev/null || return
   fi
  fi
  read_desktop || return
@@ -166,8 +171,8 @@ if [[ $mode == recover ]]; then
  has_monitors
  require_numbered
  move_all normal
- for mon in DP-1 DP-2 DP-3; do ipc dispatch focusmonitor "$mon" >/dev/null; ipc dispatch workspace "$(( (${mon#DP-}-1)*3+1 ))" >/dev/null; done
- ipc dispatch focusmonitor DP-1 >/dev/null
+ for mon in DP-1 DP-2 DP-3; do focus_monitor "$mon"; focus_workspace "$(( (${mon#DP-}-1)*3+1 ))"; done
+ focus_monitor DP-1
  read_desktop
  placement normal || { fail 'canonical recovery placement incomplete'; exit 1; }
  for mon in DP-1 DP-2 DP-3; do
@@ -214,26 +219,29 @@ trap entry_failure EXIT
 trap 'exit 130' INT
 trap 'exit 143' TERM
 for mon in DP-2 DP-3; do
- ipc dispatch focusmonitor "$mon" >/dev/null
- ipc dispatch workspace "name:remote-idle-$mon" >/dev/null
+ focus_monitor "$mon"
+ focus_workspace "name:remote-idle-$mon"
  read_desktop
  jq -e --arg mon "$mon" 'any(.[]; .name==$mon and .activeWorkspace.name==("remote-idle-"+$mon))' <<<"$monitors" >/dev/null
  jq -e --arg mon "$mon" 'any(.[]; .name==("remote-idle-"+$mon) and .monitor==$mon and .windows==0)' <<<"$workspaces" >/dev/null
  done
-rules='# Generated by hypr-remote. Removed by off/startup; do not edit.'
+# Data only, loaded by ~/.config/hypr/generated.lua (workspace_rules section).
+# Each rule merges into the static rule for the same workspace string.
+rules='-- Generated by hypr-remote. Removed by off/startup; do not edit.'$'\n''return {'$'\n''  workspace_rules = {'
 for i in {1..9}; do
  default=false; [[ $i != 1 ]] || default=true
- rules+=$'\n'"workspace = $i, monitor:DP-1, persistent:true, default:$default"
+ rules+=$'\n'"    { workspace = \"$i\", monitor = \"DP-1\", persistent = true, default = $default },"
 done
-rules+=$'\n'"workspace = name:agent, monitor:DP-1, persistent:true, default:false"
-for mon in DP-2 DP-3; do rules+=$'\n'"workspace = name:remote-idle-$mon, monitor:$mon, persistent:true, default:true"; done
+rules+=$'\n''    { workspace = "name:agent", monitor = "DP-1", persistent = true, default = false },'
+for mon in DP-2 DP-3; do rules+=$'\n'"    { workspace = \"name:remote-idle-$mon\", monitor = \"$mon\", persistent = true, default = true },"; done
+rules+=$'\n''  },'$'\n''}'
 atomic "$fragment" "$rules"
 reload_rules
 move_all remote
-ipc dispatch focusmonitor DP-1 >/dev/null
+focus_monitor DP-1
 original=$(jq -r '.monitors[]|select(.name=="DP-1")|.activeWorkspace.id' <<<"$saved")
 if [[ $original -lt 1 || $original -gt 9 ]]; then original=1; fi
-ipc dispatch workspace "$original" >/dev/null
+focus_workspace "$original"
 read_desktop
 placement remote || { fail 'remote placement changed during entry'; exit 1; }
 jq -e --argjson original "$original" 'any(.[]; .name=="DP-1" and .focused and .activeWorkspace.id==$original)' <<<"$monitors" >/dev/null || { fail 'DP-1 visible workspace/focus verification failed'; exit 1; }

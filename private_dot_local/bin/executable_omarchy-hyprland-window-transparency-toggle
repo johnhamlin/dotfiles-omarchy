@@ -1,0 +1,13 @@
+#!/bin/bash
+
+# omarchy:summary=Toggles transparency for the currently focused window.
+
+# Local shadow of $OMARCHY_PATH/bin/omarchy-hyprland-window-transparency-toggle
+# (Omarchy f4378f0d, sha256 ef1065ef29e5ee7e7d2191fec68cad8e9045e95fd71a095f4e42056f431f478f).
+# Hyprland 0.57: setprop is hl.dsp.window.set_prop. Unbound here (opacity policy).
+# ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-port from the new
+# original whenever the Omarchy pin moves (tests check the hash above).
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+
+addr=$(hyprctl activewindow -j | jq -r '.address')
+hypr_ipc dispatch "hl.dsp.window.set_prop({ prop = \"opaque\", value = \"toggle\", window = $(hypr_lua_str "address:$addr") })"

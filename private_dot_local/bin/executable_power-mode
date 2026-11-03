@@ -343,6 +343,15 @@ save_state() {
 apply_mode() {
     local mode="$1"
 
+    # Hyprland 0.57 reads hypr-custom/envs.lua, rendered by chezmoi. Copying an
+    # envs.conf template would change nothing while reporting success, so stop
+    # before any other step runs. Legacy/manual-only until envs move to Lua.
+    if [[ -e "$HOME/.config/hypr/hyprland.lua" ]]; then
+        print_error "Hyprland now uses Lua config; $ENVS_CONF is no longer loaded."
+        print_error "Change GPU environment in chezmoi dot_config/hypr-custom/envs.lua.tmpl instead. Nothing was changed."
+        exit 1
+    fi
+
     echo ""
     print_status "Switching to ${mode^^} mode..."
     echo ""

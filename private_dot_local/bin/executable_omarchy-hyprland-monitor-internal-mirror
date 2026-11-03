@@ -1,0 +1,67 @@
+#!/bin/bash
+
+# omarchy:summary=Enable, disable, toggle, or recover mirroring the internal display to an external monitor
+# omarchy:args=<on|off|toggle|recover>
+
+# Local shadow of $OMARCHY_PATH/bin/omarchy-hyprland-monitor-internal-mirror
+# (Omarchy f4378f0d, sha256 fa651d4c3b0971f4b8e7b35a893a80f201a6f5387544fbe73f041b790184e607).
+# Hyprland 0.57: the toggle state is Lua data with a monitors section. hl.monitor merges, so fields the old line did not name keep their earlier values.
+# ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-port from the new
+# original whenever the Omarchy pin moves (tests check the hash above).
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+
+TOGGLE="internal-monitor-mirror"
+TOGGLE_FLAG="$HOME/.local/state/omarchy/toggles/hypr/$TOGGLE.lua"
+DISABLE_TOGGLE="internal-monitor-disable"
+
+# Get names dynamically
+INTERNAL=$(hyprctl monitors -j | jq -r '.[] | select(.name | contains("eDP")).name' | head -n 1)
+# Get the first available external monitor
+EXTERNAL=$(hyprctl monitors -j | jq -r '.[] | select(.name | contains("eDP") | not).name' | head -n 1)
+
+enable() {
+  if [[ -z "$EXTERNAL" ]]; then
+    notify-send -u low "󰍹    No external monitors found for mirror"
+    exit 1
+  fi
+
+  if [[ -z "$INTERNAL" ]]; then
+    notify-send -u low "󰍹    No laptop monitor found to mirror"
+    exit 1
+  fi
+
+  if omarchy-hyprland-toggle-enabled "$DISABLE_TOGGLE"; then
+    omarchy-hyprland-toggle "$DISABLE_TOGGLE"
+  fi
+
+  if omarchy-hyprland-toggle-disabled "$TOGGLE"; then
+    mkdir -p "${TOGGLE_FLAG%/*}"
+    printf -- '-- Written by omarchy-hyprland-monitor-internal-mirror; data only.\nreturn { monitors = { { output = %s, mode = "preferred", position = "auto", scale = 1, mirror = %s } } }\n' \
+      "$(hypr_lua_str "$EXTERNAL")" "$(hypr_lua_str "$INTERNAL")" > "$TOGGLE_FLAG"
+    notify-send -u low "󰍹    Mirroring enabled ($EXTERNAL)"
+    hypr_reload_checked
+  fi
+}
+
+disable() {
+  if omarchy-hyprland-toggle-enabled "$TOGGLE"; then
+    omarchy-hyprland-toggle --disabled-notification "󰍹    Extended mode restored" "$TOGGLE"
+  fi
+}
+
+recover() {
+  if ! omarchy-hw-external-monitors && omarchy-hyprland-toggle-enabled "$TOGGLE"; then
+    omarchy-hyprland-toggle "$TOGGLE"
+  fi
+}
+
+case "$1" in
+  on) enable ;;
+  off) disable ;;
+  toggle) if omarchy-hyprland-toggle-enabled "$TOGGLE"; then disable; else enable; fi ;;
+  recover) recover ;;
+  *)
+    echo "Usage: $(basename "$0") {on|off|toggle|recover}" >&2
+    exit 1
+    ;;
+esac

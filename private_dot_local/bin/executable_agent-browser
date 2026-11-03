@@ -1,11 +1,12 @@
 #!/bin/bash
 # A separate Chrome agent profile: no credentials or extensions are copied.
 set -euo pipefail
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
 # First-run dialogs can have no app ID, so also protect the initial launch.
 printf -v browser_command '%q ' /usr/bin/google-chrome-stable \
     --user-data-dir="${XDG_DATA_HOME:-$HOME/.local/share}/agent-browser/chrome" \
     --ozone-platform=wayland \
     --class=google-chrome-agent \
     --new-window "$@"
-exec hyprctl dispatch exec \
-    "[workspace name:agent silent;no_initial_focus on;focus_on_activate off] $browser_command"
+# Hyprland 0.57: exec rules are a table on hl.dsp.exec_cmd, not a [...] prefix.
+hypr_ipc dispatch "hl.dsp.exec_cmd($(hypr_lua_str "${browser_command% }"), { workspace = \"name:agent silent\", no_initial_focus = true, focus_on_activate = false })"

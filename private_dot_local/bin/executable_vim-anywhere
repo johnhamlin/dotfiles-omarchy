@@ -1,0 +1,19 @@
+#!/usr/bin/env bash
+# Write text in Neovim, then paste it into the window that was focused.
+set -euo pipefail
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+addr=$(hyprctl activewindow -j | python3 -c 'import json,sys;print(json.load(sys.stdin).get("address",""))')
+dir="${XDG_RUNTIME_DIR:-/tmp}/vim-anywhere"; mkdir -p "$dir"; chmod 700 "$dir"
+f="$dir/doc-$(date +%y%m%d%H%M%S).md"; : > "$f"
+alacritty --class vim-anywhere \
+  --config-file "$HOME/.config/vim-anywhere/alacritty.toml" \
+  -e nvim -c 'startinsert' \
+  -c 'inoremap <F12> <Esc>:wq<CR>' -c 'nnoremap <F12> :wq<CR>' "$f"
+[ -s "$f" ] || { rm -f "$f"; exit 0; }
+printf '%s' "$(cat "$f")" | wl-copy
+# Hyprland 0.57: focuswindow is hl.dsp.focus. If the window closed meanwhile,
+# report it and still paste into whatever has focus, as before.
+[ -n "$addr" ] && { hypr_ipc dispatch "hl.dsp.focus({ window = $(hypr_lua_str "address:$addr") })" || true; }
+sleep 0.15
+wtype -M ctrl v -m ctrl
+rm -f "$f"

@@ -1,0 +1,40 @@
+#!/bin/bash
+
+# omarchy:summary=Enable, disable, or toggle the touch functionality of the screen
+# omarchy:args=[on|off|toggle]
+
+# Local shadow of $OMARCHY_PATH/bin/omarchy-toggle-touchscreen
+# (Omarchy f4378f0d, sha256 c91fdaf7d274df9c377e78c67092a44fc40e5a0747901711a4d913e87b8ad286).
+# Hyprland 0.57: runtime device settings use hl.device; the persistent state is Lua data.
+# ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-port from the new
+# original whenever the Omarchy pin moves (tests check the hash above).
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+
+STATE_CONF="$HOME/.local/state/omarchy/toggles/hypr/touchscreen-disabled.lua"
+
+device="$(omarchy-hw-touchscreen)"
+
+if [[ -z $device ]]; then
+  echo "No touchscreen device found" >&2
+  exit 1
+fi
+
+enable() {
+  hypr_ipc eval "hl.device({ name = $(hypr_lua_str "$device"), enabled = true })" || exit 1
+  rm -f "$STATE_CONF"
+  omarchy-swayosd-client --custom-icon device-support-touch-symbolic --custom-message "Touchscreen enabled"
+}
+
+disable() {
+  hypr_ipc eval "hl.device({ name = $(hypr_lua_str "$device"), enabled = false })" || exit 1
+  mkdir -p "$(dirname "$STATE_CONF")"
+  printf -- '-- Written by omarchy-toggle-%s; data only (see ~/.config/hypr/generated.lua).\nreturn { devices = { { name = %s, enabled = false } } }\n' \
+    touchscreen "$(hypr_lua_str "$device")" > "$STATE_CONF"
+  omarchy-swayosd-client --custom-icon touch-disabled-symbolic --custom-message "Touchscreen disabled"
+}
+
+case "${1:-toggle}" in
+  on) enable ;;
+  off) disable ;;
+  toggle) if [[ -f $STATE_CONF ]]; then enable; else disable; fi ;;
+esac

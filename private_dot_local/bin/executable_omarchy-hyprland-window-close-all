@@ -1,0 +1,19 @@
+#!/bin/bash
+
+# omarchy:summary=Close all open windows
+
+# Local shadow of $OMARCHY_PATH/bin/omarchy-hyprland-window-close-all
+# (Omarchy f4378f0d, sha256 798f2347a8d60c7c2d8b98707f426c085cefb47c9c2287a94d95e939a9331f80).
+# Hyprland 0.57: closewindow/workspace dispatchers are Lua; every window is attempted.
+# ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-port from the new
+# original whenever the Omarchy pin moves (tests check the hash above).
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+
+status=0
+while read -r addr; do
+  hypr_ipc dispatch "hl.dsp.window.close({ window = $(hypr_lua_str "address:$addr") })" || status=1
+done < <(hyprctl clients -j | jq -r ".[].address")
+
+# Move to first workspace
+hypr_ipc dispatch 'hl.dsp.focus({ workspace = "1" })' || status=1
+exit $status

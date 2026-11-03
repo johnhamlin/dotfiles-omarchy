@@ -1,0 +1,59 @@
+#!/bin/bash
+
+# omarchy:summary=Enable, disable, toggle, or recover the internal laptop display
+# omarchy:args=<on|off|toggle|recover>
+
+# Local shadow of $OMARCHY_PATH/bin/omarchy-hyprland-monitor-internal
+# (Omarchy f4378f0d, sha256 9f305fd6f247438deab313a6f491944e8fbe42cf3adcac88f7e33f34527d6c38).
+# Hyprland 0.57: the toggle state is Lua data with a monitors section; refuses when no eDP output exists.
+# ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-port from the new
+# original whenever the Omarchy pin moves (tests check the hash above).
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+
+TOGGLE="internal-monitor-disable"
+TOGGLE_FLAG="$HOME/.local/state/omarchy/toggles/hypr/$TOGGLE.lua"
+MIRROR_TOGGLE="internal-monitor-mirror"
+
+# Get internal monitor name dynamically
+INTERNAL=$(hyprctl monitors -j | jq -r '.[] | select(.name | contains("eDP")).name' | head -n 1)
+
+enable() {
+  if omarchy-hyprland-toggle-enabled "$TOGGLE"; then
+    omarchy-hyprland-toggle --disabled-notification "󰍹    Laptop display enabled" "$TOGGLE"
+  fi
+}
+
+disable() {
+  if ! omarchy-hw-external-monitors; then
+    notify-send -u low "󰍹    Can't disable the only active display"
+    exit 1
+  fi
+  # The original wrote "monitor=,disable" (a catch-all rule) when no eDP exists.
+  if [[ -z $INTERNAL ]]; then
+    notify-send -u low "󰍹    No laptop display found"
+    exit 1
+  fi
+  if omarchy-hyprland-toggle-disabled "$TOGGLE" && omarchy-hyprland-toggle-disabled "$MIRROR_TOGGLE"; then
+    mkdir -p "${TOGGLE_FLAG%/*}"
+    printf -- '-- Written by omarchy-hyprland-monitor-internal; data only.\nreturn { monitors = { { output = %s, disabled = true } } }\n' "$(hypr_lua_str "$INTERNAL")" >"$TOGGLE_FLAG"
+    notify-send -u low "󰍹    Laptop display disabled"
+    hypr_reload_checked
+  fi
+}
+
+recover() {
+  if ! omarchy-hw-external-monitors && omarchy-hyprland-toggle-enabled "$TOGGLE"; then
+    omarchy-hyprland-toggle "$TOGGLE"
+  fi
+}
+
+case "$1" in
+  on) enable ;;
+  off) disable ;;
+  toggle) if omarchy-hyprland-toggle-enabled "$TOGGLE"; then enable; else disable; fi ;;
+  recover) recover ;;
+  *)
+    echo "Usage: $(basename "$0") {on|off|toggle|recover}" >&2
+    exit 1
+    ;;
+esac

@@ -1,0 +1,74 @@
+#!/bin/bash
+
+# omarchy:summary=Launch the Omarchy screensaver in the default terminal on the system with the correct font configuration.
+
+# Local shadow of $OMARCHY_PATH/bin/omarchy-launch-screensaver
+# (Omarchy f4378f0d, sha256 ba783a3a55c134af4e7fe4111d9ef6fc7796d03a78bb7f114eeee6dd3758fa12).
+# Hyprland 0.57: focus/exec dispatchers are Lua (hl.dsp.focus, hl.dsp.exec_cmd).
+# ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-port from the new
+# original whenever the Omarchy pin moves (tests check the hash above).
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+
+if ! command -v tte &>/dev/null; then
+  exit 1
+fi
+
+# Exit early if screensave is already running
+pgrep -f org.omarchy.screensaver && exit 0
+
+# Allow screensaver to be turned off but also force started
+if omarchy-toggle-enabled screensaver-off && [[ $1 != "force" ]]; then
+  exit 1
+fi
+
+# Silently quit Walker on overlay
+walker -q
+
+focused=$(omarchy-hyprland-monitor-focused)
+terminal=$(xdg-terminal-exec --print-id)
+
+# Same words the old `hyprctl dispatch exec -- ...` passed on, shell-quoted for
+# exec_cmd's sh -c, then Lua-quoted.
+launch() {
+  local cmd
+  printf -v cmd '%q ' "$@"
+  hypr_ipc dispatch "hl.dsp.exec_cmd($(hypr_lua_str "${cmd% }"))"
+}
+
+for m in $(hyprctl monitors -j | jq -r '.[] | .name'); do
+  hypr_ipc dispatch "hl.dsp.focus({ monitor = $(hypr_lua_str "$m") })"
+
+  case $terminal in
+  *Alacritty*)
+    launch \
+      alacritty --class=org.omarchy.screensaver \
+      --config-file ~/.local/share/omarchy/default/alacritty/screensaver.toml \
+      -e omarchy-screensaver
+    ;;
+  *ghostty*)
+    launch \
+      ghostty --class=org.omarchy.screensaver \
+      --config-file=~/.local/share/omarchy/default/ghostty/screensaver \
+      --font-size=18 \
+      -e omarchy-screensaver
+    ;;
+  *foot*)
+    launch \
+      foot --app-id=org.omarchy.screensaver \
+      --config="$OMARCHY_PATH/default/foot/screensaver.ini" \
+      -e omarchy-screensaver
+    ;;
+  *kitty*)
+    launch \
+      kitty --class=org.omarchy.screensaver \
+      --override font_size=18 \
+      --override window_padding_width=0 \
+      -e omarchy-screensaver
+    ;;
+  *)
+    notify-send -u low "✋  Screensaver only runs in Alacritty, Foot, Ghostty, or Kitty"
+    ;;
+  esac
+done
+
+hypr_ipc dispatch "hl.dsp.focus({ monitor = $(hypr_lua_str "$focused") })"

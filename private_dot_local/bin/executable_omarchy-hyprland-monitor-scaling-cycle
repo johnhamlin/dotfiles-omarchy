@@ -1,0 +1,57 @@
+#!/bin/bash
+
+# omarchy:summary=Cycle focused Hyprland monitor scaling through 1x, 1.25x, 1.6x, 2x, 3x, and 4x
+
+# Local shadow of $OMARCHY_PATH/bin/omarchy-hyprland-monitor-scaling-cycle
+# (Omarchy f4378f0d, sha256 6f7d3922b3cf2ae4afef74203aa19407d3645bb23e2fbeea1a7d35643bfa7004).
+# Hyprland 0.57: hl.monitor merges into the existing rule, so position, transform and HDR settings are kept (the old keyword reset them to auto/0/srgb).
+# ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-port from the new
+# original whenever the Omarchy pin moves (tests check the hash above).
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+
+MONITOR_INFO=$(hyprctl monitors -j | jq -r '.[] | select(.focused == true)')
+ACTIVE_MONITOR=$(echo "$MONITOR_INFO" | jq -r '.name')
+CURRENT_SCALE=$(echo "$MONITOR_INFO" | jq -r '.scale')
+WIDTH=$(echo "$MONITOR_INFO" | jq -r '.width')
+HEIGHT=$(echo "$MONITOR_INFO" | jq -r '.height')
+REFRESH_RATE=$(echo "$MONITOR_INFO" | jq -r '.refreshRate')
+
+# Cycle through scales: 1 → 1.25 → 1.6 → 2 → 3 → 4 → 1 (or reverse with --reverse)
+SCALES=(1 1.25 1.6 2 3 4)
+
+# Find the index of the scale closest to the current one (Hyprland may
+# snap fractional scales to nearby values, so we can't match exactly)
+CURRENT_IDX=$(awk -v s="$CURRENT_SCALE" -v list="${SCALES[*]}" 'BEGIN {
+  n = split(list, arr, " ")
+  best = 0; best_diff = 1e9
+  for (i = 1; i <= n; i++) {
+    d = s - arr[i]; if (d < 0) d = -d
+    if (d < best_diff) { best_diff = d; best = i - 1 }
+  }
+  print best
+}')
+
+if [[ "$1" == "--reverse" ]]; then
+  NEW_IDX=$(( (CURRENT_IDX - 1 + ${#SCALES[@]}) % ${#SCALES[@]} ))
+else
+  NEW_IDX=$(( (CURRENT_IDX + 1) % ${#SCALES[@]} ))
+fi
+
+NEW_SCALE=${SCALES[$NEW_IDX]}
+
+[[ -n $ACTIVE_MONITOR && $ACTIVE_MONITOR != null ]] || { echo "no focused monitor" >&2; exit 1; }
+hypr_ipc eval "hl.monitor({ output = $(hypr_lua_str "$ACTIVE_MONITOR"), mode = $(hypr_lua_str "${WIDTH}x${HEIGHT}@${REFRESH_RATE}"), scale = $NEW_SCALE })" || exit 1
+
+# Persist to monitors.lua only if it holds a single generic catch-all rule,
+# the Lua form of the old monitors.conf condition. Explicit per-output rules
+# (nwg-displays output) are never rewritten here.
+MONITOR_LUA="$HOME/.config/hypr/monitors.lua"
+if [[ -f $MONITOR_LUA ]]; then
+  mapfile -t ACTIVE_LINES < <(grep -E '^[[:space:]]*hl\.monitor\(' "$MONITOR_LUA")
+  CATCH_ALL='^hl\.monitor\(\{ output = "", mode = "preferred", position = "auto", scale = [0-9.]+ \}\)$'
+  if [[ ${#ACTIVE_LINES[@]} -eq 1 ]] && [[ "${ACTIVE_LINES[0]}" =~ $CATCH_ALL ]]; then
+    sed -i -E "s|^(hl\.monitor\(\{ output = \"\", mode = \"preferred\", position = \"auto\", scale = )[0-9.]+( \}\))$|\\1${NEW_SCALE}\\2|" "$MONITOR_LUA"
+  fi
+fi
+
+notify-send -u low "󰍹    Display scaling set to ${NEW_SCALE}x"

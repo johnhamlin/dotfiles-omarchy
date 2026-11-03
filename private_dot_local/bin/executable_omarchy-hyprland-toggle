@@ -1,0 +1,41 @@
+#!/bin/bash
+
+# omarchy:summary=Toggle permanent Hyprland flags by copying them into a directory that's sourced entirely.
+# omarchy:args=[--enabled-notification <text>] [--disabled-notification <text>] <flag-name>
+
+# Local shadow of $OMARCHY_PATH/bin/omarchy-hyprland-toggle
+# (Omarchy f4378f0d, sha256 50795ddd0d43357f7f3ab385dbbf327d573c8cf9f97d3f91a74b97f4dcac22d1).
+# Hyprland 0.57: copies the converted Lua definition from ~/.config/hypr/omarchy-3/toggles and checks the reload.
+# ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-port from the new
+# original whenever the Omarchy pin moves (tests check the hash above).
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+
+ENABLED_NOTIFICATION=""
+DISABLED_NOTIFICATION=""
+
+while [[ $# -gt 1 ]]; do
+  case $1 in
+    --enabled-notification) ENABLED_NOTIFICATION="$2"; shift 2 ;;
+    --disabled-notification) DISABLED_NOTIFICATION="$2"; shift 2 ;;
+    *) break ;;
+  esac
+done
+
+FLAG_NAME="$1"
+[[ $FLAG_NAME =~ ^[A-Za-z0-9_-]+$ ]] || { echo "Invalid flag name: $FLAG_NAME"; exit 1; }
+FLAG="$HOME/.local/state/omarchy/toggles/hypr/$FLAG_NAME.lua"
+FLAG_SOURCE="$HOME/.config/hypr/omarchy-3/toggles/$FLAG_NAME.lua"
+
+if [[ -f $FLAG ]]; then
+  rm "$FLAG"
+  [[ -n $DISABLED_NOTIFICATION ]] && notify-send -u low "$DISABLED_NOTIFICATION"
+elif [[ -f $FLAG_SOURCE ]]; then
+  mkdir -p "${FLAG%/*}"
+  cp "$FLAG_SOURCE" "$FLAG"
+  [[ -n $ENABLED_NOTIFICATION ]] && notify-send -u low "$ENABLED_NOTIFICATION"
+else
+  echo "Flag not found: $FLAG_NAME"
+  exit 1
+fi
+
+hypr_reload_checked

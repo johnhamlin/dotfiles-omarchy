@@ -1,0 +1,16 @@
+#!/bin/bash
+
+# omarchy:summary=Clear the internal-monitor-disable toggle if no external display is connected.
+
+# Local shadow of $OMARCHY_PATH/bin/omarchy-hw-recover-internal-monitor
+# (Omarchy f4378f0d, sha256 a553ab6e1ceccdd5f143740443b898dd07b9b8bb16467fc4f07df04007f98cfc).
+# Hyprland 0.57: the toggle state file is internal-monitor-disable.lua. Run by a systemd drop-in.
+# ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-port from the new
+# original whenever the Omarchy pin moves (tests check the hash above).
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+
+TOGGLE="$HOME/.local/state/omarchy/toggles/hypr/internal-monitor-disable.lua"
+
+if [[ -f $TOGGLE ]] && ! omarchy-hw-external-monitors; then
+  rm -f "$TOGGLE"
+fi

@@ -1,90 +1,30 @@
-import json, os, pathlib, subprocess, tempfile, unittest, concurrent.futures
+import json, os, pathlib, re, subprocess, tempfile, unittest, concurrent.futures
 ROOT=pathlib.Path(__file__).resolve().parents[2]
 SCRIPT=ROOT/'private_dot_local/bin/executable_hypr-remote'
-FAKE=r'''#!/usr/bin/env python3
-import json,os,pathlib,sys,time,fcntl
-p=pathlib.Path(os.environ['FAKE_STATE']); lock=open(str(p)+'.lock','a'); fcntl.flock(lock,fcntl.LOCK_EX); s=json.loads(p.read_text()); a=sys.argv[1:]
-if os.environ.get('FAIL_IPC'): sys.exit(1)
-if os.environ.get('BAD_JSON'): print('broken'); sys.exit(0)
-if a==['instances','-j']:
- rows=[{'instance':os.environ.get('FAKE_INSTANCE','test-instance'),'pid':os.getpid()}]
- if os.environ.get('AMBIGUOUS'): rows.append({'instance':'another','pid':1})
- print(json.dumps(rows)); sys.exit(0)
-s['calls'].append(a)
-def save(): p.write_text(json.dumps(s))
-def dispatch(d,arg):
- if os.environ.get('FAIL_MOVE') and d=='moveworkspacetomonitor': raise ValueError('injected failure')
- if os.environ.get('NOOP_MOVE') and d=='moveworkspacetomonitor': return
- if d=='focusmonitor':
-  for m in s['monitors']: m['focused']=m['name']==arg
- elif d=='workspace':
-  if os.environ.get('NOOP_SELECT'): return
-  if os.environ.get('NOOP_ENTRY_SELECT') and not arg.startswith('name:') and (pathlib.Path(os.environ['HOME'])/'.local/state/hypr-remote/workspaces.conf').exists(): return
-  if arg.startswith('name:'):
-   n=arg[5:]; w=next((w for w in s['workspaces'] if w['name']==n),None)
-   if not w:
-    m=next(m for m in s['monitors'] if m['focused']); w={'id':-100-len(s['workspaces']),'name':n,'monitor':m['name'],'windows':0,'ispersistent':False}; s['workspaces'].append(w)
-  else: w=next(w for w in s['workspaces'] if w['id']==int(arg))
-  m=next(m for m in s['monitors'] if m['name']==w['monitor'])
-  m['activeWorkspace']={'id':w['id'],'name':w['name']}
-  for x in s['monitors']: x['focused']=x==m
- elif d=='moveworkspacetomonitor':
-  wid,mon=arg.split();w=next(w for w in s['workspaces'] if (w['name']==wid[5:] if wid.startswith('name:') else w['id']==int(wid)))
-  if w['name']=='agent' and (os.environ.get('FAIL_AGENT_MOVE') or (os.environ.get('FAIL_AGENT_DISPATCH') and a[0]!='reload')): raise ValueError('agent move failed')
-  if w['name']=='agent' and os.environ.get('NOOP_AGENT_MOVE'): return
-  old=w['monitor']
-  if old==mon: return
-  w['monitor']=mon
-  for m in s['monitors']:
-   if m['name']==old and m['activeWorkspace']['id']==w['id']:
-    replacement=next((x for x in s['workspaces'] if x['monitor']==old and x!=w),None)
-    if replacement: m['activeWorkspace']={'id':replacement['id'],'name':replacement['name']}
- elif d=='focuswindow':
-  client=next(c for c in s['clients'] if 'address:'+c['address']==arg);dispatch('workspace',str(client['workspace']['id']))
- elif d=='workspace-noop': pass
- else: raise ValueError('unknown dispatcher '+d)
- # Empty named nonpersistent placeholders disappear when no longer visible.
- active={m['activeWorkspace']['id'] for m in s['monitors']}
- s['workspaces']=[w for w in s['workspaces'] if not(w['id']<0 and not w['ispersistent'] and w['id'] not in active and not w['windows'])]
- s['visible_history'].append([m['activeWorkspace']['name'] for m in s['monitors']])
-try:
- if a[0]=='--batch':
-  for cmd in a[1].split(';'):
-   _,d,arg=cmd.split(' ',2); dispatch(d,arg)
-  save(); print('ok\n'*len(a[1].split(';'))); sys.exit(0)
- if a[0]=='dispatch': dispatch(a[1],a[2]); save();print('ok');sys.exit(0)
- if a[0]=='reload':
-  time.sleep(float(os.environ.get('RELOAD_DELAY','0')))
-  frag=pathlib.Path(os.environ['HOME'])/'.local/state/hypr-remote/workspaces.conf'
-  remote=frag.exists()
-  if remote and any(m['name'] in ('DP-2','DP-3') and m['activeWorkspace']['name']!='remote-idle-'+m['name'] for m in s['monitors']): s['visible_history'].append(['agent'])
-  for w in list(s['workspaces']):
-   if 1<=w['id']<=9: dispatch('moveworkspacetomonitor',str(w['id'])+' '+('DP-1' if remote else 'DP-'+str((w['id']-1)//3+1)))
-  if any(w['name']=='agent' for w in s['workspaces']): dispatch('moveworkspacetomonitor','name:agent '+('DP-1' if remote and 'workspace = name:agent, monitor:DP-1' in frag.read_text() else 'DP-2'))
-  if remote and os.environ.get('REVEAL_AGENT_ON_RELOAD'):
-   agent=next(w for w in s['workspaces'] if w['name']=='agent'); next(m for m in s['monitors'] if m['name']=='DP-1')['activeWorkspace']={'id':agent['id'],'name':'agent'}
-  save();print('ok');sys.exit(0)
- if a[0]=='configerrors':save();print('');sys.exit(0)
- if a[0] in ('monitors','workspaces','clients'):save();print(json.dumps(s[a[0]]));sys.exit(0)
- if a[0]=='activewindow':save();print(json.dumps({'address':'0x123'}));sys.exit(0)
- raise ValueError('unsupported '+str(a))
-except Exception as e: save();print(str(e));sys.exit(1)
-'''
+FAKE=ROOT/'tests/hypr-lua/fake_hyprctl.py'
 class Tests(unittest.TestCase):
  def setUp(self):
   self.tmp=tempfile.TemporaryDirectory(); self.addCleanup(self.tmp.cleanup); self.base=pathlib.Path(self.tmp.name)
-  (self.base/'bin').mkdir();(self.base/'bin/hyprctl').write_text(FAKE);(self.base/'bin/hyprctl').chmod(0o755)
+  (self.base/'bin').mkdir();(self.base/'bin/hyprctl').write_text('#!/bin/sh\nexec python3 %s "$@"\n'%FAKE);(self.base/'bin/hyprctl').chmod(0o755)
   self.data=self.base/'desktop.json'
   self.initial={'monitors':[{'name':f'DP-{i}','focused':i==2,'activeWorkspace':{'id':(i-1)*3+1,'name':str((i-1)*3+1)},'specialWorkspace':{'id':0,'name':''}} for i in (1,2,3)],'workspaces':[{'id':i,'name':str(i),'monitor':f'DP-{(i-1)//3+1}','windows':int(i in (1,4,7)),'ispersistent':True} for i in range(1,10)]+[{'id':-1337,'name':'agent','monitor':'DP-2','windows':1,'ispersistent':True}], 'clients':[{'address':'0x123','workspace':{'id':4}}], 'calls':[], 'visible_history':[]}
   self.data.write_text(json.dumps(self.initial))
   self.env={**os.environ,'HOME':str(self.base),'XDG_RUNTIME_DIR':str(self.base/'run'),'HYPRLAND_INSTANCE_SIGNATURE':'test-instance','PATH':str(self.base/'bin')+':'+os.environ['PATH'],'FAKE_STATE':str(self.data)}
   (self.base/'run').mkdir(mode=0o700)
+  self.addCleanup(self.log_requests)
+ def log_requests(self):
+  # Lua payloads are replayed through the real 0.57 engine by the migration runner.
+  log=os.environ.get('HYPR_REQUEST_LOG')
+  if log and self.data.exists():
+   with open(log,'a') as f:
+    for r in self.desktop().get('requests',[]):
+     if r and r[0] in ('dispatch','eval'): f.write(json.dumps({'source':'hypr-remote','request':r})+'\n')
  def run_cmd(self,cmd,ok=True,**env):
   p=subprocess.run(['bash',str(SCRIPT),cmd],env={**self.env,**env},capture_output=True,text=True,timeout=20)
   self.assertEqual(p.returncode==0,ok,p.stdout+p.stderr);return p
  def desktop(self): return json.loads(self.data.read_text())
  def state(self):return self.base/'run/hypr-remote/state.json'
- def fragment(self):return self.base/'.local/state/hypr-remote/workspaces.conf'
+ def fragment(self):return self.base/'.local/state/hypr-remote/workspaces.lua'
  def assert_normal(self):
   self.assertTrue(all(w['monitor']==f'DP-{(w["id"]-1)//3+1}' for w in self.desktop()['workspaces'] if 1<=w['id']<=9))
   self.assertEqual(next(w['monitor'] for w in self.desktop()['workspaces'] if w['name']=='agent'),'DP-2')
@@ -154,7 +94,7 @@ class Tests(unittest.TestCase):
    if key=='focus': saved['focus']='missing-monitor'
    else: saved['monitors'][0]['activeWorkspace']['id']=1.5
    self.state().write_text(json.dumps(saved));calls=len(self.desktop()['calls']);self.run_cmd('off',False)
-   self.assertFalse(any(c[0] in ('dispatch','reload','--batch') for c in self.desktop()['calls'][calls:]));self.assertTrue(self.fragment().exists())
+   self.assertFalse(any(c[0] in ('dispatch','eval','reload') for c in self.desktop()['calls'][calls:]));self.assertTrue(self.fragment().exists())
  def test_recover_verifies_selections_before_clearing_state(self):
   self.run_cmd('on');self.run_cmd('recover',False,NOOP_SELECT='1');self.assertTrue(self.state().exists() or list((self.base/'run/hypr-remote').glob('stale-*.json')))
  def test_startup_incomplete_workspace_set_cleans_stale_rules_first(self):
@@ -170,7 +110,7 @@ class Tests(unittest.TestCase):
   self.assertTrue(any(c[:2]==['dispatch','focuswindow'] for c in self.desktop()['calls']))
  def test_agent_can_be_selected_remote_and_survives_reload(self):
   self.run_cmd('on')
-  subprocess.run(['hyprctl','dispatch','workspace','name:agent'],env=self.env,check=True,capture_output=True)
+  self.assertEqual(subprocess.run(['hyprctl','dispatch','hl.dsp.focus({ workspace = "name:agent" })'],env=self.env,check=True,capture_output=True,text=True).stdout.strip(),'ok')
   subprocess.run(['hyprctl','reload'],env=self.env,check=True,capture_output=True)
   self.assertEqual(next(m['activeWorkspace']['name'] for m in self.desktop()['monitors'] if m['name']=='DP-1'),'agent')
   self.assertIn('agent → DP-1',self.run_cmd('status').stdout)
@@ -189,4 +129,38 @@ class Tests(unittest.TestCase):
  def test_agent_dispatch_failure_and_ineffective_entry_detected(self):
   self.run_cmd('on',False,FAIL_AGENT_DISPATCH='1');self.assertTrue(self.state().exists());self.run_cmd('off');self.assert_normal()
   self.run_cmd('on',False,NOOP_AGENT_MOVE='1');self.assert_normal();self.assertFalse(self.state().exists())
+ def test_fragment_is_generated_lua_data(self):
+  self.run_cmd('on');text=self.fragment().read_text()
+  if os.environ.get('HYPR_REQUEST_LOG'):
+   with open(os.environ['HYPR_REQUEST_LOG'],'a') as f: f.write(json.dumps({'source':'hypr-remote','remote_fragment':text})+'\n')
+  self.assertTrue(text.startswith('-- Generated by hypr-remote.'))
+  p=subprocess.run(['lua',str(ROOT/'tests/hypr-lua/fake_eval.lua'),'data',str(self.fragment())],capture_output=True,text=True,check=True)
+  rules=[(a['args']['workspace'],a['args']['monitor'],a['args']['persistent'],a['args']['default']) for a in json.loads(p.stdout)]
+  self.assertEqual(rules,[(str(i),'DP-1',True,i==1) for i in range(1,10)]+[('name:agent','DP-1',True,False),('name:remote-idle-DP-2','DP-2',True,True),('name:remote-idle-DP-3','DP-3',True,True)])
+ def test_hostile_named_workspace_is_quoted_not_executed(self):
+  name='x"); os.execute("touch PWNED") --/--batch;y\\]]'
+  d=self.desktop();d['workspaces'].append({'id':-222,'name':name,'monitor':'DP-3','windows':1,'ispersistent':False});d['monitors'][2]['activeWorkspace']={'id':-222,'name':name};self.data.write_text(json.dumps(d))
+  self.run_cmd('on');self.run_cmd('off')
+  self.assertEqual(self.desktop()['monitors'][2]['activeWorkspace']['name'],name)
+  self.assertFalse((self.base/'PWNED').exists());self.assertFalse(pathlib.Path('PWNED').exists())
+  self.assertIn(['dispatch','workspace','name:'+name],self.desktop()['calls'])
+  for r in self.desktop()['requests']:
+   if r[0] in ('dispatch','eval'): self.assertNotRegex(r[1],r'/|;|\]\]')
+  hostile=[r[1] for r in self.desktop()['requests'] if r[0]=='dispatch' and 'PWNED' in r[1]]
+  self.assertTrue(hostile);self.assertTrue(all(h.count('"')==2 and '\\034' in h for h in hostile))
+ def test_lua_error_reply_fails_loudly(self):
+  p=self.run_cmd('on',False,FAIL_AGENT_DISPATCH='1')
+  self.assertIn('IPC rejected: eval',p.stderr);self.assertIn('agent move failed',p.stderr)
+  self.run_cmd('off');self.assert_normal()
+ def test_broken_foreign_state_file_blocks_entry_until_removed(self):
+  broken=self.base/'.local/state/hypr-remote/50-broken.lua';broken.parent.mkdir(parents=True,exist_ok=True);broken.write_text('return {\n')
+  p=self.run_cmd('on',False);self.assertIn('configuration errors',p.stderr);self.assertTrue(self.state().exists())
+  broken.unlink();self.run_cmd('off');self.assert_normal();self.assertFalse(self.state().exists());self.assertFalse(self.fragment().exists())
+ def test_only_lua_requests_are_sent(self):
+  self.run_cmd('on');self.run_cmd('status');self.run_cmd('off');self.run_cmd('recover')
+  reqs=self.desktop()['requests']
+  self.assertFalse(any(r[0] in ('keyword','--batch') for r in reqs))
+  self.assertTrue(all(r[1].startswith('hl.dsp.') for r in reqs if r[0]=='dispatch'))
+  self.assertTrue(any(r[0]=='eval' for r in reqs))
+  self.assertFalse(any('legacy' in str(c) or c[:2]==['dispatch','moveworkspacetomonitor'] and ' ' not in c[2] for c in self.desktop()['calls']))
 if __name__=='__main__': unittest.main()

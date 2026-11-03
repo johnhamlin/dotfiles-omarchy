@@ -1,0 +1,13 @@
+#!/bin/bash
+
+# omarchy:summary=Check if a Hyprland toggle is currently enabled.
+# omarchy:args=<flag-name>
+
+# Local shadow of $OMARCHY_PATH/bin/omarchy-hyprland-toggle-enabled
+# (Omarchy f4378f0d, sha256 e14e151c620c4e2e099af80b41019c14f6fa2590412a9accc73a8616be93ae59).
+# Hyprland 0.57: toggle state files are Lua data (*.lua).
+# ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-port from the new
+# original whenever the Omarchy pin moves (tests check the hash above).
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+
+[[ -f "$HOME/.local/state/omarchy/toggles/hypr/$1.lua" ]]

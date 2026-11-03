@@ -1,0 +1,46 @@
+#!/bin/bash
+
+# omarchy:summary=Toggle to pop-out a tile to stay fixed on a display basis.
+# omarchy:args=[width height x y]
+
+# Local shadow of $OMARCHY_PATH/bin/omarchy-hyprland-window-pop
+# (Omarchy f4378f0d, sha256 14c309e581e9114ed02bf39657cafed16b2eb17a60bd4c36fb1f89c71cbd79f4).
+# Hyprland 0.57: window dispatchers are Lua; numeric arguments are validated before use.
+# ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-port from the new
+# original whenever the Omarchy pin moves (tests check the hash above).
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+
+width=${1:-1300}
+height=${2:-900}
+x=${3:-}
+y=${4:-}
+
+for n in "$width" "$height" ${x:+"$x"} ${y:+"$y"}; do
+  [[ $n =~ ^-?[0-9]+(\.[0-9]+)?$ ]] || { echo "omarchy-hyprland-window-pop: not a number: $n" >&2; exit 1; }
+done
+
+active=$(hyprctl activewindow -j)
+pinned=$(echo "$active" | jq ".pinned")
+addr=$(echo "$active" | jq -r ".address")
+
+win=$(hypr_lua_str "address:$addr")
+
+if [[ $pinned == "true" ]]; then
+  hypr_ipc eval "hl.dispatch(hl.dsp.window.pin({ window = $win }))
+hl.dispatch(hl.dsp.window.float({ action = \"toggle\", window = $win }))
+hl.dispatch(hl.dsp.window.tag({ tag = \"-pop\", window = $win }))"
+elif [[ -n $addr && $addr != null ]]; then
+  hypr_ipc dispatch "hl.dsp.window.float({ action = \"toggle\", window = $win })"
+  hypr_ipc dispatch "hl.dsp.window.resize({ x = $width, y = $height, window = $win })"
+
+  if [[ -n $x && -n $y ]]; then
+    # moveactive without `exact` was a relative move.
+    hypr_ipc dispatch "hl.dsp.window.move({ x = $x, y = $y, relative = true, window = $win })"
+  else
+    hypr_ipc dispatch "hl.dsp.window.center({ window = $win })"
+  fi
+
+  hypr_ipc eval "hl.dispatch(hl.dsp.window.pin({ window = $win }))
+hl.dispatch(hl.dsp.window.alter_zorder({ mode = \"top\", window = $win }))
+hl.dispatch(hl.dsp.window.tag({ tag = \"+pop\", window = $win }))"
+fi

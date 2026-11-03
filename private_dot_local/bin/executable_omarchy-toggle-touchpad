@@ -1,0 +1,40 @@
+#!/bin/bash
+
+# omarchy:summary=Enable, disable, or toggle the touchpad
+# omarchy:args=[on|off|toggle]
+
+# Local shadow of $OMARCHY_PATH/bin/omarchy-toggle-touchpad
+# (Omarchy f4378f0d, sha256 c78222c1032459e36499082f3b0b70a1150b390064ce5f6a89bc1efdf6b12198).
+# Hyprland 0.57: runtime device settings use hl.device; the persistent state is Lua data.
+# ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-port from the new
+# original whenever the Omarchy pin moves (tests check the hash above).
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+
+STATE_CONF="$HOME/.local/state/omarchy/toggles/hypr/touchpad-disabled.lua"
+
+device="$(omarchy-hw-touchpad)"
+
+if [[ -z $device ]]; then
+  echo "No touchpad device found" >&2
+  exit 1
+fi
+
+enable() {
+  hypr_ipc eval "hl.device({ name = $(hypr_lua_str "$device"), enabled = true })" || exit 1
+  rm -f "$STATE_CONF"
+  omarchy-swayosd-client --custom-icon input-touchpad-symbolic --custom-message "Touchpad enabled"
+}
+
+disable() {
+  hypr_ipc eval "hl.device({ name = $(hypr_lua_str "$device"), enabled = false })" || exit 1
+  mkdir -p "$(dirname "$STATE_CONF")"
+  printf -- '-- Written by omarchy-toggle-%s; data only (see ~/.config/hypr/generated.lua).\nreturn { devices = { { name = %s, enabled = false } } }\n' \
+    touchpad "$(hypr_lua_str "$device")" > "$STATE_CONF"
+  omarchy-swayosd-client --custom-icon touchpad-disabled-symbolic --custom-message "Touchpad disabled"
+}
+
+case "${1:-toggle}" in
+  on) enable ;;
+  off) disable ;;
+  toggle) if [[ -f $STATE_CONF ]]; then enable; else disable; fi ;;
+esac

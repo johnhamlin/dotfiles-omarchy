@@ -1,22 +1,27 @@
 #!/usr/bin/env bash
 # Toggle HDR-capable mode on DP-1 only, leaving DP-2/DP-3 and all other
 # gaming-mode tweaks alone. Composable with gaming-mode (which sets the same
-# DP-1 mode as part of its takeover). Pure keyword both ways — no hyprctl
-# reload, so it never clobbers gaming-mode's monitor-disable keywords.
+# DP-1 mode as part of its takeover). Runtime monitor rule both ways — no
+# reload, so it never clobbers gaming-mode's disabled side outputs.
 # NB: gaming-mode OFF does a full reload, which also reverts this.
 # Desktop default stays srgb: cm,auto full-time oversaturates SDR apps
 # (Chrome worst). See elden-ring-hdr-pause.md.
+#
+# Hyprland 0.57: hl.monitor merges into the existing DP-1 rule, so OFF must
+# name cm and bitdepth explicitly; omitting them would keep HDR/10-bit.
 set -euo pipefail
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
 
+DP1='output = "DP-1", mode = "3840x2160@240.02", position = "1440x511", scale = 1.5'
 cur="$(hyprctl monitors -j | jq -r '.[] | select(.name=="DP-1") | .colorManagementPreset')"
 
 if [[ "$cur" == "srgb" ]]; then
   # cm,hdr (forced), NOT cm,auto: auto's content-driven HDR switch provably
   # fails to engage for gamescope HDR content on this stack (2026-07-20) —
   # output stayed 'wide' and the game got tone-mapped to SDR.
-  hyprctl keyword monitor "DP-1, 3840x2160@240.02, 1440x511, 1.5, cm, hdr, bitdepth, 10"
+  hypr_ipc eval "hl.monitor({ $DP1, cm = \"hdr\", bitdepth = 10 })"
   notify-send "HDR mode ON" "DP-1 HDR (forced), 10-bit"
 else
-  hyprctl keyword monitor "DP-1, 3840x2160@240.02, 1440x511, 1.5"
+  hypr_ipc eval "hl.monitor({ $DP1, cm = \"srgb\", bitdepth = 8 })"
   notify-send "HDR mode OFF" "DP-1 back to sRGB 8-bit"
 fi

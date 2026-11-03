@@ -2,27 +2,44 @@
 # Toggle gaming mode: single monitor, hardware cursors, no eye candy.
 # Rewritten for Omarchy (was HyDE-coupled via gaming.conf + gamemode.lck).
 set -euo pipefail
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
 LCK="${XDG_RUNTIME_DIR:-/tmp}/gaming-mode.lck"
 
 if [[ -f $LCK ]]; then
+  # Restore everything from config (monitors, animations, blur, shadows,
+  # cursors). Reload resets every option and rule, which also undoes hdr-mode,
+  # runtime workspace layouts and other transient changes.
+  # no_hardware_cursors=true is restored by input.lua (multi-monitor NVIDIA fix)
+  reply=$(hyprctl reload) || reply="hyprctl reload failed"
+  if [[ $reply != ok ]]; then
+    # Nothing was restored; keep the lock so the next toggle retries.
+    notify-send -u critical "Gaming mode OFF failed" "$reply"
+    exit 1
+  fi
   rm -f "$LCK"
-  # Restore everything from config (monitors, animations, blur, shadows, cursors)
-  hyprctl reload
-  # no_hardware_cursors=true is restored by input.conf on reload (multi-monitor NVIDIA fix)
+  errors=$(hyprctl configerrors) || errors="hyprctl configerrors failed"
+  if [[ -n ${errors//[[:space:]]/} ]]; then
+    notify-send -u critical "Gaming mode OFF: config errors" "$errors"
+    printf '%s\n' "$errors" >&2
+    exit 1
+  fi
   notify-send "Gaming mode OFF" "Monitors + effects restored"
 else
   touch "$LCK"
-  hyprctl keyword monitor "DP-2, disable"
-  hyprctl keyword monitor "DP-3, disable"
-  # Forced HDR mode for DP-1. cm,hdr not cm,auto: auto's content-driven switch
-  # provably fails to engage for gamescope HDR content on this stack
-  # (2026-07-20). Desktop default stays srgb — see elden-ring-hdr-pause.md.
-  hyprctl keyword monitor "DP-1, 3840x2160@240.02, 1440x511, 1.5, cm, hdr, bitdepth, 10"
-  # Single monitor: hardware cursors are safe (the NVIDIA bug is at rotated boundaries)
-  hyprctl keyword cursor:no_hardware_cursors false
-  hyprctl keyword animations:enabled 0
-  hyprctl keyword decoration:blur:enabled 0
-  hyprctl keyword decoration:shadow:enabled 0
+  # One chunk: side outputs off, forced HDR on DP-1 (cm,hdr not cm,auto: auto's
+  # content-driven switch provably fails to engage for gamescope HDR content on
+  # this stack, 2026-07-20; desktop default stays srgb — see
+  # elden-ring-hdr-pause.md). Single monitor: hardware cursors are safe (the
+  # NVIDIA bug is at rotated boundaries).
+  if ! hypr_ipc eval 'hl.monitor({ output = "DP-2", disabled = true })
+hl.monitor({ output = "DP-3", disabled = true })
+hl.monitor({ output = "DP-1", mode = "3840x2160@240.02", position = "1440x511", scale = 1.5, cm = "hdr", bitdepth = 10 })
+hl.config({ cursor = { no_hardware_cursors = false }, animations = { enabled = false }, decoration = { blur = { enabled = false }, shadow = { enabled = false } } })'; then
+    # Keep the lock: the next toggle runs the full reload that undoes any part
+    # that did apply.
+    notify-send -u critical "Gaming mode ON failed" "Toggle again (SUPER+CTRL+G) to restore"
+    exit 1
+  fi
   powerprofilesctl set performance || true
   notify-send "Gaming mode ON" "DP-2/DP-3 off, HW cursors, effects off"
 fi
