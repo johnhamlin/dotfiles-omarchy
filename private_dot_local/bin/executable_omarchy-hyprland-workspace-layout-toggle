@@ -4,19 +4,20 @@
 
 # Local shadow of $OMARCHY_PATH/bin/omarchy-hyprland-workspace-layout-toggle
 # (Omarchy f4378f0d, sha256 a1c01136110f0c5fcee03301a6cfbe6bc4823460217b5b608de415ba33f47bca).
-# Hyprland 0.57: runtime workspace rules come from hl.workspace_rule (merged per workspace).
+# Hyprland 0.57: runtime workspace rules come from hl.workspace_rule (merged per workspace),
+# keyed by the active workspace's selector (named workspaces have no id).
 # ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-port from the new
 # original whenever the Omarchy pin moves (tests check the hash above).
 . "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
 
-ACTIVE_WORKSPACE=$(hyprctl activeworkspace -j | jq -r '.id')
-CURRENT_LAYOUT=$(hyprctl activeworkspace -j | jq -r '.tiledLayout')
+WORKSPACE_JSON=$(hyprctl activeworkspace -j) || exit 1
+hypr_workspace_selector ACTIVE_WORKSPACE "$WORKSPACE_JSON" || exit 1
+CURRENT_LAYOUT=$(jq -er '.tiledLayout | strings' <<<"$WORKSPACE_JSON") || exit 1
 
 case "$CURRENT_LAYOUT" in
   dwindle) NEW_LAYOUT=scrolling ;;
   *) NEW_LAYOUT=dwindle ;;
 esac
 
-[[ $ACTIVE_WORKSPACE =~ ^-?[0-9]+$ ]] || { echo "unexpected workspace id: $ACTIVE_WORKSPACE" >&2; exit 1; }
-hypr_ipc eval "hl.workspace_rule({ workspace = \"$ACTIVE_WORKSPACE\", layout = \"$NEW_LAYOUT\" })" || exit 1
+hypr_ipc eval "hl.workspace_rule({ workspace = $(hypr_lua_str "$ACTIVE_WORKSPACE"), layout = \"$NEW_LAYOUT\" })" || exit 1
 notify-send -u low "󱂬    Workspace layout set to $NEW_LAYOUT"

@@ -27,6 +27,21 @@ hypr_lua_str() {
   printf '"%s"' "$out"
 }
 
+# hypr_workspace_selector VAR JSON
+# Sets VAR to the selector of a normal workspace descriptor such as
+# `hyprctl activeworkspace -j`: the id when numbered, else name:<address>
+# (0.57 named workspaces have no id). Any other shape fails, so callers can
+# stop before sending anything. The '.' sentinel keeps trailing newlines.
+hypr_workspace_selector() {
+  local sel
+  sel=$(jq -ej 'if type == "object" and .type == "normal" and (.name | type) == "string"
+      and (.address | type) == "string" and .address != ""
+      and ((has("id") | not) or ((.id | type) == "number" and .id == (.id | floor) and .id >= 1))
+    then (if has("id") then .id | tostring else "name:" + .address end) + "."
+    else error("unexpected workspace descriptor: \(tojson)") end' <<<"$2") || return 1
+  printf -v "$1" '%s' "${sel%.}"
+}
+
 # hypr_ipc dispatch|eval CODE
 # Runs one request and succeeds only on an "ok" reply. Anything else (Lua
 # errors, dispatcher warnings such as "window not found") goes to stderr.

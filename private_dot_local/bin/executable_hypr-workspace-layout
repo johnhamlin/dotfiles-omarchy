@@ -24,11 +24,7 @@ master | dwindle | scrolling) ;;
   ;;
 esac
 
-ws=$(hyprctl activeworkspace -j | jq -r '.id')
-[[ $ws =~ ^-?[0-9]+$ ]] || {
-  echo "hypr-workspace-layout: unexpected workspace id '$ws'" >&2
-  exit 1
-}
-hypr_ipc eval "hl.workspace_rule({ workspace = \"$ws\", layout = \"$layout\" })"
+hypr_workspace_selector ws "$(hyprctl activeworkspace -j)"
+hypr_ipc eval "hl.workspace_rule({ workspace = $(hypr_lua_str "$ws"), layout = \"$layout\" })"
 
 notify-send -u low "󱂬    Workspace $ws layout: $layout"

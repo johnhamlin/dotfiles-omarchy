@@ -371,6 +371,68 @@ class Helpers(unittest.TestCase):
         layouts = [self.actions('eval', p)[0]['args'] for p in self.payloads()]
         self.assertEqual(layouts, [{'workspace': '4', 'layout': 'scrolling'}, {'workspace': '4', 'layout': 'dwindle'}])
 
+    def test_layout_controls_select_named_workspaces_by_address(self):
+        postboot = json.loads((ROOT / 'tests/hypr-remote/postboot-0.57.json').read_text())
+        self.set_desktop(**postboot)
+        self.run_helper('hypr-workspace-layout', 'master')
+        self.run_helper('omarchy-hyprland-workspace-layout-toggle')
+        agent = next({k: w[k] for k in ('address', 'type', 'name')} for w in postboot['workspaces'] if w['name'] == 'agent')
+        monitors = self.desktop()['monitors']
+        monitors[0]['activeWorkspace'] = agent
+        self.set_desktop(monitors=monitors)
+        for layout in ('master', 'master', 'dwindle'):
+            self.run_helper('hypr-workspace-layout', layout)
+        self.run_helper('omarchy-hyprland-workspace-layout-toggle')
+        self.set_desktop(tiled_layout='scrolling')
+        self.run_helper('omarchy-hyprland-workspace-layout-toggle')
+        self.assertEqual(self.payloads(), [
+            'hl.workspace_rule({ workspace = "1", layout = "master" })',
+            'hl.workspace_rule({ workspace = "1", layout = "scrolling" })',
+            'hl.workspace_rule({ workspace = "name:agent", layout = "master" })',
+            'hl.workspace_rule({ workspace = "name:agent", layout = "master" })',
+            'hl.workspace_rule({ workspace = "name:agent", layout = "dwindle" })',
+            'hl.workspace_rule({ workspace = "name:agent", layout = "scrolling" })',
+            'hl.workspace_rule({ workspace = "name:agent", layout = "dwindle" })',
+        ])
+        self.assertEqual(self.desktop()['workspace_rules'], {'1': {'workspace': '1', 'layout': 'scrolling'},
+                                                             'name:agent': {'workspace': 'name:agent', 'layout': 'dwindle'}})
+
+    def test_layout_controls_reject_unexpected_descriptors_without_ipc(self):
+        normal = {'address': 'agent', 'type': 'normal', 'name': 'agent', 'tiledLayout': 'dwindle'}
+        bad = [
+            {'address': '', 'type': '', 'name': '', 'tiledLayout': 'dwindle'},
+            {'address': 'special:magic', 'type': 'special', 'name': 'special:magic', 'tiledLayout': 'dwindle'},
+            {**normal, 'id': 0}, {**normal, 'id': -98}, {**normal, 'id': 1.5}, {**normal, 'id': '4'}, {**normal, 'id': None},
+            {k: v for k, v in normal.items() if k != 'address'}, {**normal, 'address': 7},
+            {k: v for k, v in normal.items() if k != 'name'}, {k: v for k, v in normal.items() if k != 'type'},
+            [normal], 'agent', None,
+        ]
+        for descriptor in bad:
+            for helper, args in (('hypr-workspace-layout', ('master',)), ('omarchy-hyprland-workspace-layout-toggle', ())):
+                with self.subTest(helper=helper, descriptor=descriptor):
+                    self.set_desktop(activeworkspace=descriptor, requests=[])
+                    self.run_helper(helper, *args, ok=False)
+                    self.assertEqual(self.lua(), [])
+        for descriptor in ({k: v for k, v in normal.items() if k != 'tiledLayout'}, {**normal, 'tiledLayout': None}):
+            with self.subTest(descriptor=descriptor):
+                self.set_desktop(activeworkspace=descriptor, requests=[])
+                self.run_helper('omarchy-hyprland-workspace-layout-toggle', ok=False)
+                self.assertEqual(self.lua(), [])
+        for helper, args in (('hypr-workspace-layout', ('master',)), ('omarchy-hyprland-workspace-layout-toggle', ())):
+            self.run_helper(helper, *args, ok=False, BAD_JSON='1')
+        self.assertEqual(self.lua(), [])
+        self.assertEqual(self.stub_calls('notify-send'), [])
+
+    def test_layout_controls_quote_hostile_named_address(self):
+        address = HOSTILE + '\n'
+        self.set_desktop(activeworkspace={'address': address, 'type': 'normal', 'name': address, 'tiledLayout': 'dwindle'})
+        self.run_helper('hypr-workspace-layout', 'master')
+        self.run_helper('omarchy-hyprland-workspace-layout-toggle')
+        selector = 'name:' + address
+        self.assertEqual(self.desktop()['workspace_rules'], {selector: {'workspace': selector, 'layout': 'scrolling'}})
+        self.assertEqual([self.actions('eval', p)[0]['args']['workspace'] for p in self.payloads()], [selector, selector])
+        self.assertFalse((self.base / 'PWNED').exists())
+
     def test_scaling_cycle_keeps_geometry_and_persists_only_catch_all(self):
         monitors = self.home / '.config/hypr/monitors.lua'
         nwg = 'hl.monitor({\n    output = "DP-2",\n    scale = 1.5,\n    transform = 3\n})\n'

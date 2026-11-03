@@ -290,6 +290,9 @@ try:
         sys.exit(0)
     if argv == ['activeworkspace', '-j']:
         save()
+        if 'activeworkspace' in s:  # a verbatim descriptor, valid or not
+            print(json.dumps(s['activeworkspace']))
+            sys.exit(0)
         m = next(m for m in s['monitors'] if m['focused'])
         w = next((w for w in s['workspaces'] if sel(w) == sel(m['activeWorkspace'])), m['activeWorkspace'])
         print(json.dumps({**w, 'tiledLayout': s.get('tiled_layout', 'dwindle')}))
