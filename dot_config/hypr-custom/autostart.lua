@@ -7,4 +7,6 @@ hl.on("hyprland.start", function()
 
   -- Remove stale remote rules after a new compositor starts; no old window focus.
   hl.exec_cmd("~/.local/bin/hypr-remote startup")
+
+  hl.exec_cmd("~/.local/bin/agent-browser")
 end)
