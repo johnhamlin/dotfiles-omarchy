@@ -69,6 +69,16 @@ class LuaError(Exception):
     pass
 
 
+def desc(w):
+    """0.57 descriptor: named and special workspaces have no id."""
+    return {'address': w['address'], **({'id': w['id']} if 'id' in w else {}), 'type': w['type'], 'name': w['name']}
+
+
+def sel(d):
+    """The selector 0.57 resolves to this workspace: an id, or name: plus address."""
+    return str(d['id']) if 'id' in d else 'name:' + d['address']
+
+
 def legacy_dispatch(d, arg):
     """Old text dispatcher semantics, shared by the Lua actions below."""
     if os.environ.get('FAIL_MOVE') and d == 'moveworkspacetomonitor':
@@ -85,22 +95,20 @@ def legacy_dispatch(d, arg):
             return
         if os.environ.get('NOOP_ENTRY_SELECT') and not arg.startswith('name:') and (remote_dir / 'workspaces.lua').exists():
             return
-        if arg.startswith('name:'):
-            n = arg[5:]
-            w = next((w for w in s['workspaces'] if w['name'] == n), None)
-            if not w:
-                m = next(m for m in s['monitors'] if m['focused'])
-                w = {'id': min([x['id'] for x in s['workspaces']] + [-100]) - 1, 'name': n, 'monitor': m['name'], 'windows': 0, 'ispersistent': False}
-                s['workspaces'].append(w)
-        else:
-            w = next(w for w in s['workspaces'] if w['id'] == int(arg))
+        w = next((w for w in s['workspaces'] if sel(w) == arg), None)
+        if not w and arg.startswith('name:'):
+            m = next(m for m in s['monitors'] if m['focused'])
+            w = {'address': arg[5:], 'type': 'normal', 'name': arg[5:], 'monitor': m['name'], 'windows': 0, 'ispersistent': False}
+            s['workspaces'].append(w)
+        if not w:
+            raise ValueError('hl.focus: workspace not found')
         m = next(m for m in s['monitors'] if m['name'] == w['monitor'])
-        m['activeWorkspace'] = {'id': w['id'], 'name': w['name']}
+        m['activeWorkspace'] = desc(w)
         for x in s['monitors']:
             x['focused'] = x == m
     elif d == 'moveworkspacetomonitor':
         wid, mon = arg.split(' ', 1)
-        w = next(w for w in s['workspaces'] if (w['name'] == wid[5:] if wid.startswith('name:') else w['id'] == int(wid)))
+        w = next(w for w in s['workspaces'] if sel(w) == wid)
         if w['name'] == 'agent' and (os.environ.get('FAIL_AGENT_MOVE') or (os.environ.get('FAIL_AGENT_DISPATCH') and argv[0] != 'reload')):
             raise ValueError('agent move failed')
         if w['name'] == 'agent' and os.environ.get('NOOP_AGENT_MOVE'):
@@ -110,20 +118,20 @@ def legacy_dispatch(d, arg):
             return
         w['monitor'] = mon
         for m in s['monitors']:
-            if m['name'] == old and m['activeWorkspace']['id'] == w['id']:
+            if m['name'] == old and sel(m['activeWorkspace']) == sel(w):
                 replacement = next((x for x in s['workspaces'] if x['monitor'] == old and x != w), None)
                 if replacement:
-                    m['activeWorkspace'] = {'id': replacement['id'], 'name': replacement['name']}
+                    m['activeWorkspace'] = desc(replacement)
     elif d == 'focuswindow':
         client = next((c for c in s['clients'] if 'address:' + c['address'] == arg), None)
         if client is None:
             raise ValueError('hl.focus: window not found')
-        legacy_dispatch('workspace', str(client['workspace']['id']))
+        legacy_dispatch('workspace', sel(client['workspace']))
     else:
         raise ValueError('unknown dispatcher ' + d)
     # Empty named nonpersistent placeholders disappear when no longer visible.
-    active = {m['activeWorkspace']['id'] for m in s['monitors']}
-    s['workspaces'] = [w for w in s['workspaces'] if not (w['id'] < 0 and not w['ispersistent'] and w['id'] not in active and not w['windows'])]
+    active = {sel(m['activeWorkspace']) for m in s['monitors']}
+    s['workspaces'] = [w for w in s['workspaces'] if not ('id' not in w and not w['ispersistent'] and sel(w) not in active and not w['windows'])]
     s['visible_history'].append([m['activeWorkspace']['name'] for m in s['monitors']])
 
 
@@ -222,14 +230,14 @@ def reload():
     if remote and any(m['name'] in ('DP-2', 'DP-3') and m['activeWorkspace']['name'] != 'remote-idle-' + m['name'] for m in s['monitors']):
         s['visible_history'].append(['agent'])
     for w in list(s['workspaces']):
-        if 1 <= w['id'] <= 9:
+        if 1 <= w.get('id', 0) <= 9:
             mon = rules.get(str(w['id']), {}).get('monitor', 'DP-' + str((w['id'] - 1) // 3 + 1))
             legacy_dispatch('moveworkspacetomonitor', str(w['id']) + ' ' + mon)
     if any(w['name'] == 'agent' for w in s['workspaces']):
         legacy_dispatch('moveworkspacetomonitor', 'name:agent ' + rules.get('name:agent', {}).get('monitor', 'DP-2'))
     if remote and env.get('REVEAL_AGENT_ON_RELOAD'):
         agent = next(w for w in s['workspaces'] if w['name'] == 'agent')
-        next(m for m in s['monitors'] if m['name'] == 'DP-1')['activeWorkspace'] = {'id': agent['id'], 'name': 'agent'}
+        next(m for m in s['monitors'] if m['name'] == 'DP-1')['activeWorkspace'] = desc(agent)
 
 
 try:
@@ -283,7 +291,7 @@ try:
     if argv == ['activeworkspace', '-j']:
         save()
         m = next(m for m in s['monitors'] if m['focused'])
-        w = next((w for w in s['workspaces'] if w['id'] == m['activeWorkspace']['id']), m['activeWorkspace'])
+        w = next((w for w in s['workspaces'] if sel(w) == sel(m['activeWorkspace'])), m['activeWorkspace'])
         print(json.dumps({**w, 'tiledLayout': s.get('tiled_layout', 'dwindle')}))
         sys.exit(0)
     raise ValueError('unsupported ' + str(argv))

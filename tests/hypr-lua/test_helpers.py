@@ -32,16 +32,20 @@ STUBS = {
 }
 
 
+def ws(i):
+    return {'address': str(i), 'id': i, 'type': 'normal', 'name': str(i)}
+
+
 def desktop(**extra):
     s = {
         'monitors': [{'name': f'DP-{i}', 'focused': i == 2, 'width': 3840, 'height': 2160, 'refreshRate': 60.0,
                       'scale': 1.5, 'colorManagementPreset': 'srgb',
-                      'activeWorkspace': {'id': (i - 1) * 3 + 1, 'name': str((i - 1) * 3 + 1)},
-                      'specialWorkspace': {'id': 0, 'name': ''}} for i in (1, 2, 3)],
-        'workspaces': [{'id': i, 'name': str(i), 'monitor': f'DP-{(i - 1) // 3 + 1}', 'windows': 0, 'ispersistent': True}
+                      'activeWorkspace': ws((i - 1) * 3 + 1),
+                      'specialWorkspace': {'address': '', 'type': '', 'name': ''}} for i in (1, 2, 3)],
+        'workspaces': [{**ws(i), 'monitor': f'DP-{(i - 1) // 3 + 1}', 'windows': 0, 'ispersistent': True}
                        for i in range(1, 10)],
-        'clients': [{'address': '0xabc', 'class': 'kitty', 'title': 'shell', 'workspace': {'id': 4}},
-                    {'address': '0xdef', 'class': 'Slack', 'title': 'Slack', 'workspace': {'id': 5}}],
+        'clients': [{'address': '0xabc', 'class': 'kitty', 'title': 'shell', 'workspace': ws(4)},
+                    {'address': '0xdef', 'class': 'Slack', 'title': 'Slack', 'workspace': ws(5)}],
         'activewindow': {'address': '0xabc', 'class': 'kitty', 'pinned': False},
         'binds': [], 'calls': [], 'visible_history': [],
     }
@@ -343,8 +347,8 @@ class Helpers(unittest.TestCase):
         self.run_helper('omarchy-hyprland-window-close-all')
         self.assertEqual(self.desktop()['clients'], [])
         self.assertEqual(self.desktop()['calls'][-1], ['dispatch', 'workspace', '1'])
-        self.set_desktop(clients=[{'address': '0x1', 'workspace': {'id': 1}}], requests=[])
-        s = self.desktop(); s['clients'].append({'address': '0x2', 'workspace': {'id': 1}}); self.state.write_text(json.dumps(s))
+        self.set_desktop(clients=[{'address': '0x1', 'workspace': ws(1)}], requests=[])
+        s = self.desktop(); s['clients'].append({'address': '0x2', 'workspace': ws(1)}); self.state.write_text(json.dumps(s))
         self.run_helper('omarchy-hyprland-window-close-all', ok=False, FAIL_CLOSE='0x1')
         self.assertEqual([c['address'] for c in self.desktop()['clients']], ['0x1'])
         self.assertEqual(self.desktop()['calls'][-1], ['dispatch', 'workspace', '1'])

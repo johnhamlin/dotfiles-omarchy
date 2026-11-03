@@ -26,11 +26,19 @@ ipc() {
  esac
  printf '%s\n' "$result"
 }
+# 0.57 workspace descriptors: only numbered workspaces carry an id; named and
+# special ones do not, and name:X selects by address. An empty special slot is
+# all empty strings.
+ws='def ref: type=="object" and (.address|type)=="string" and (.type|type)=="string" and (.name|type)=="string" and ((has("id")|not) or ((.id|type)=="number" and .id==(.id|floor) and .id>=1));
+def normal: ref and .type=="normal" and .address!="";
+def no_special: ref and .address=="" and .type=="" and .name=="" and (has("id")|not);
+def special: ref and .type=="special" and .address!="";
+def sel: if has("id") then .id|tostring else "name:"+.address end;'
 read_desktop() {
  monitors=$(ipc monitors -j) || return
  workspaces=$(ipc workspaces -j) || return
- jq -e 'type=="array" and length>0 and all(.[]; (.name|type)=="string" and (.focused|type)=="boolean" and ((.activeWorkspace.id|type)=="number" and .activeWorkspace.id==(.activeWorkspace.id|floor)) and (.activeWorkspace.name|type)=="string" and (.specialWorkspace.id|type)=="number") and ([.[]|select(.focused)]|length)==1' <<<"$monitors" >/dev/null || { fail 'malformed monitor JSON'; return 1; }
- jq -e 'type=="array" and all(.[]; ((.id|type)=="number" and .id==(.id|floor)) and (.name|type)=="string" and (.monitor|type)=="string" and (.windows|type)=="number") and ([.[].id]|length)==([.[].id]|unique|length)' <<<"$workspaces" >/dev/null || { fail 'malformed workspace JSON'; return 1; }
+ jq -e "$ws"'type=="array" and length>0 and all(.[]; (.name|type)=="string" and (.focused|type)=="boolean" and (.activeWorkspace|normal) and (.specialWorkspace|no_special or special)) and ([.[]|select(.focused)]|length)==1' <<<"$monitors" >/dev/null || { fail 'malformed monitor JSON'; return 1; }
+ jq -e "$ws"'type=="array" and all(.[]; (normal or special) and (.monitor|type)=="string" and (.windows|type)=="number") and ([.[]|sel]|length)==([.[]|sel]|unique|length)' <<<"$workspaces" >/dev/null || { fail 'malformed workspace JSON'; return 1; }
 }
 read_desktop
 state_dir=$runtime/hypr-remote
@@ -52,7 +60,7 @@ saved=''
 valid_state=true
 if [[ -e $state ]]; then
  saved=$(cat "$state")
- if ! jq -e 'type=="object" and .version==1 and (.instance|type)=="string" and (.monitors|type)=="array" and (.focus|IN("DP-1","DP-2","DP-3")) and (.window|type)=="string" and (.window=="" or (.window|test("^0x[0-9a-fA-F]+$"))) and all(.monitors[]; (.name|IN("DP-1","DP-2","DP-3")) and (.activeWorkspace.id|type)=="number" and .activeWorkspace.id==(.activeWorkspace.id|floor) and .activeWorkspace.id!=0 and (.activeWorkspace.name|type)=="string" and (.activeWorkspace.name|test("^[^\\t\\r\\n]+$"))) and ([.monitors[].name]|sort)==["DP-1","DP-2","DP-3"]' <<<"$saved" >/dev/null; then
+ if ! jq -e "$ws"'type=="object" and .version==1 and (.instance|type)=="string" and (.monitors|type)=="array" and (.focus|IN("DP-1","DP-2","DP-3")) and (.window|type)=="string" and (.window=="" or (.window|test("^0x[0-9a-fA-F]+$"))) and all(.monitors[]; (.name|IN("DP-1","DP-2","DP-3")) and (.activeWorkspace|normal) and (.activeWorkspace.address|test("^[^\\t\\r\\n]+$"))) and ([.monitors[].name]|sort)==["DP-1","DP-2","DP-3"]' <<<"$saved" >/dev/null; then
   valid_state=false
   if [[ $mode != recover && $mode != startup ]]; then fail "invalid snapshot; preserve $state; use hypr-remote recover"; exit 1; fi
  fi
@@ -85,7 +93,7 @@ if [[ $mode != recover && -n $saved && $(jq -r .instance <<<"$saved") != "$signa
 fi
 require_numbered() {
  jq -e '[.[]|select(.id>=1 and .id<=9)]|length==9' <<<"$workspaces" >/dev/null || { fail 'numbered persistent workspaces 1–9 must exist'; return 1; }
- jq -e '[.[]|select(.name=="agent" and .id<0 and .ispersistent==true)]|length==1' <<<"$workspaces" >/dev/null || { fail 'persistent agent workspace must exist'; return 1; }
+ jq -e '[.[]|select(.name=="agent" and .type=="normal" and (has("id")|not) and .ispersistent==true)]|length==1' <<<"$workspaces" >/dev/null || { fail 'persistent agent workspace must exist'; return 1; }
 }
 if [[ $mode != recover ]]; then has_monitors; require_numbered; fi
 atomic() {
@@ -116,35 +124,34 @@ move_all() {
  placement "$target" || { fail "placement verification failed ($target)"; return 1; }
 }
 select_saved() {
- local mon id name address clients focus visible
- while IFS=$'\t' read -r mon id name; do
+ local mon sel address clients focus visible
+ while IFS=$'\t' read -r mon sel; do
   # Empty named workspaces may disappear on entry; select a numbered fallback.
-  if ! jq -e --argjson id "$id" --arg mon "$mon" 'any(.[]; .id==$id and .monitor==$mon)' <<<"$workspaces" >/dev/null; then
-   id=$(( (${mon#DP-}-1)*3+1 )); name=$id
+  if ! jq -e --arg sel "$sel" --arg mon "$mon" "$ws"'any(.[]; sel==$sel and .monitor==$mon)' <<<"$workspaces" >/dev/null; then
+   sel=$(( (${mon#DP-}-1)*3+1 ))
   fi
   focus_monitor "$mon" || return
-  if [[ $id -gt 0 ]]; then focus_workspace "$id" || return
-  else focus_workspace "name:$name" || return; fi
- # Not @tsv: it doubles backslashes. Saved names never contain tab, CR or LF.
- done < <(jq -r '.monitors[]|[.name,(.activeWorkspace.id|tostring),.activeWorkspace.name]|join("\t")' <<<"$saved")
+  focus_workspace "$sel" || return
+ # Not @tsv: it doubles backslashes. Saved addresses never contain tab, CR or LF.
+ done < <(jq -r "$ws"'.monitors[]|[.name,(.activeWorkspace|sel)]|join("\t")' <<<"$saved")
  focus=$(jq -r .focus <<<"$saved")
  focus_monitor "$focus" || return
  read_desktop || return
  address=$(jq -r .window <<<"$saved")
- visible=$(jq -r --arg focus "$focus" '.[]|select(.name==$focus)|.activeWorkspace.id' <<<"$monitors")
+ visible=$(jq -r --arg focus "$focus" "$ws"'.[]|select(.name==$focus)|.activeWorkspace|sel' <<<"$monitors")
  if [[ $address =~ ^0x[0-9a-fA-F]+$ && $address != 0x0 ]]; then
   clients=$(ipc clients -j) || return
-  jq -e 'type=="array" and all(.[]; (.address|type)=="string" and (.workspace.id|type)=="number")' <<<"$clients" >/dev/null || { fail 'malformed client JSON'; return 1; }
+  jq -e "$ws"'type=="array" and all(.[]; (.address|type)=="string" and (.workspace|ref))' <<<"$clients" >/dev/null || { fail 'malformed client JSON'; return 1; }
   # Focus a saved window only on the restored visible workspace.
-  if jq -e --arg address "$address" --argjson visible "$visible" 'any(.[]; .address==$address and .workspace.id==$visible)' <<<"$clients" >/dev/null; then
+  if jq -e --arg address "$address" --arg visible "$visible" "$ws"'any(.[]; .address==$address and (.workspace|sel)==$visible)' <<<"$clients" >/dev/null; then
    ipc dispatch "hl.dsp.focus({ window = $(hypr_lua_str "address:$address") })" >/dev/null || return
   fi
  fi
  read_desktop || return
- while IFS=$'\t' read -r mon id; do
-  if ! jq -e --argjson id "$id" --arg mon "$mon" 'any(.[]; .id==$id and .monitor==$mon)' <<<"$workspaces" >/dev/null; then id=$(( (${mon#DP-}-1)*3+1 )); fi
-  jq -e --arg mon "$mon" --argjson id "$id" 'any(.[]; .name==$mon and .activeWorkspace.id==$id)' <<<"$monitors" >/dev/null || { fail "visible workspace restoration failed on $mon"; return 1; }
- done < <(jq -r '.monitors[]|[.name,.activeWorkspace.id]|@tsv' <<<"$saved")
+ while IFS=$'\t' read -r mon sel; do
+  if ! jq -e --arg sel "$sel" --arg mon "$mon" "$ws"'any(.[]; sel==$sel and .monitor==$mon)' <<<"$workspaces" >/dev/null; then sel=$(( (${mon#DP-}-1)*3+1 )); fi
+  jq -e --arg mon "$mon" --arg sel "$sel" "$ws"'any(.[]; .name==$mon and (.activeWorkspace|sel)==$sel)' <<<"$monitors" >/dev/null || { fail "visible workspace restoration failed on $mon"; return 1; }
+ done < <(jq -r "$ws"'.monitors[]|[.name,(.activeWorkspace|sel)]|join("\t")' <<<"$saved")
  jq -e --arg focus "$focus" 'any(.[]; .name==$focus and .focused)' <<<"$monitors" >/dev/null || { fail 'focus restoration failed'; return 1; }
 }
 restore() {
@@ -199,7 +206,7 @@ if [[ -n $saved ]]; then
  fail 'incomplete transition; run hypr-remote off before retrying on'; exit 1
 fi
 [[ ! -e $fragment ]] || { fail 'orphan override; run hypr-remote recover'; exit 1; }
-jq -e 'all(.[]; .specialWorkspace.id==0)' <<<"$monitors" >/dev/null || { fail 'close visible special workspace before on'; exit 1; }
+jq -e "$ws"'all(.[]; .specialWorkspace|no_special)' <<<"$monitors" >/dev/null || { fail 'close visible special workspace before on'; exit 1; }
 jq -e 'all(.[]; .name!="remote-idle-DP-2" and .name!="remote-idle-DP-3")' <<<"$workspaces" >/dev/null || { fail 'placeholder name already in use'; exit 1; }
 window=$(ipc activewindow -j)
 jq -e 'type=="object" and ((has("address")|not) or (.address|type)=="string")' <<<"$window" >/dev/null || { fail 'malformed activewindow JSON'; exit 1; }
@@ -239,7 +246,7 @@ atomic "$fragment" "$rules"
 reload_rules
 move_all remote
 focus_monitor DP-1
-original=$(jq -r '.monitors[]|select(.name=="DP-1")|.activeWorkspace.id' <<<"$saved")
+original=$(jq -r '.monitors[]|select(.name=="DP-1")|.activeWorkspace.id // 0' <<<"$saved")
 if [[ $original -lt 1 || $original -gt 9 ]]; then original=1; fi
 focus_workspace "$original"
 read_desktop
