@@ -1,0 +1,11 @@
+[Desktop Entry]
+Type=Application
+Version=1.5
+Name=OpenRGB
+Comment=Configure RGB lighting and effects
+Icon=org.openrgb.OpenRGB
+StartupWMClass=openrgb
+TryExec=/usr/bin/openrgb
+Exec=/bin/sh -c "systemctl --user stop 'openrgb-effects@*.service' && exec /usr/bin/openrgb --config /home/john/.config/OpenRGB-defaults --noautoconnect --gui"
+Terminal=false
+Categories=Utility;
