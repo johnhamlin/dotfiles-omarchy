@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=RGB Warm Amber
+Exec=/usr/bin/openrgb --config /home/john/.config/OpenRGB-defaults --noautoconnect --profile "Warm Amber"
+Icon=OpenRGB
+Terminal=false
+Categories=Utility;

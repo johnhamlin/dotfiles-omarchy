@@ -1,0 +1,1439 @@
+{
+  "controllers": [
+    {
+      "active_mode": 0,
+      "colors": [
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "description": "MSI Mystic Light Device (761-byte)",
+      "display_name": "",
+      "flags": 1,
+      "leds": [
+        {
+          "name": "JAF, LED 1"
+        },
+        {
+          "name": "JAF, LED 2"
+        },
+        {
+          "name": "JAF, LED 3"
+        },
+        {
+          "name": "JAF, LED 4"
+        },
+        {
+          "name": "JAF, LED 5"
+        },
+        {
+          "name": "JAF, LED 6"
+        },
+        {
+          "name": "JAF, LED 7"
+        },
+        {
+          "name": "JAF, LED 8"
+        },
+        {
+          "name": "JAF, LED 9"
+        },
+        {
+          "name": "JAF, LED 10"
+        },
+        {
+          "name": "JAF, LED 11"
+        },
+        {
+          "name": "JAF, LED 12"
+        },
+        {
+          "name": "JAF, LED 13"
+        },
+        {
+          "name": "JAF, LED 14"
+        },
+        {
+          "name": "JAF, LED 15"
+        },
+        {
+          "name": "JAF, LED 16"
+        },
+        {
+          "name": "JAF, LED 17"
+        },
+        {
+          "name": "JAF, LED 18"
+        },
+        {
+          "name": "JAF, LED 19"
+        },
+        {
+          "name": "JAF, LED 20"
+        },
+        {
+          "name": "JAF, LED 21"
+        },
+        {
+          "name": "JAF, LED 22"
+        },
+        {
+          "name": "JAF, LED 23"
+        },
+        {
+          "name": "JAF, LED 24"
+        },
+        {
+          "name": "JAF, LED 25"
+        },
+        {
+          "name": "JAF, LED 26"
+        },
+        {
+          "name": "JAF, LED 27"
+        },
+        {
+          "name": "JAF, LED 28"
+        },
+        {
+          "name": "JAF, LED 29"
+        },
+        {
+          "name": "JAF, LED 30"
+        },
+        {
+          "name": "JAF, LED 31"
+        },
+        {
+          "name": "JAF, LED 32"
+        },
+        {
+          "name": "JAF, LED 33"
+        },
+        {
+          "name": "JAF, LED 34"
+        },
+        {
+          "name": "JAF, LED 35"
+        },
+        {
+          "name": "JAF, LED 36"
+        },
+        {
+          "name": "JAF, LED 37"
+        },
+        {
+          "name": "JAF, LED 38"
+        },
+        {
+          "name": "JAF, LED 39"
+        },
+        {
+          "name": "JAF, LED 40"
+        },
+        {
+          "name": "JAF, LED 41"
+        },
+        {
+          "name": "JAF, LED 42"
+        },
+        {
+          "name": "JAF, LED 43"
+        },
+        {
+          "name": "JAF, LED 44"
+        },
+        {
+          "name": "JAF, LED 45"
+        },
+        {
+          "name": "JAF, LED 46"
+        },
+        {
+          "name": "JAF, LED 47"
+        },
+        {
+          "name": "JAF, LED 48"
+        },
+        {
+          "name": "JAF, LED 49"
+        },
+        {
+          "name": "JAF, LED 50"
+        },
+        {
+          "name": "JAF, LED 51"
+        },
+        {
+          "name": "JAF, LED 52"
+        },
+        {
+          "name": "JAF, LED 53"
+        },
+        {
+          "name": "JAF, LED 54"
+        },
+        {
+          "name": "JAF, LED 55"
+        },
+        {
+          "name": "JAF, LED 56"
+        },
+        {
+          "name": "JAF, LED 57"
+        },
+        {
+          "name": "JAF, LED 58"
+        },
+        {
+          "name": "JAF, LED 59"
+        },
+        {
+          "name": "JAF, LED 60"
+        },
+        {
+          "name": "JAF, LED 61"
+        },
+        {
+          "name": "JAF, LED 62"
+        },
+        {
+          "name": "JAF, LED 63"
+        },
+        {
+          "name": "JAF, LED 64"
+        },
+        {
+          "name": "JAF, LED 65"
+        },
+        {
+          "name": "JAF, LED 66"
+        },
+        {
+          "name": "JAF, LED 67"
+        },
+        {
+          "name": "JAF, LED 68"
+        },
+        {
+          "name": "JAF, LED 69"
+        },
+        {
+          "name": "JAF, LED 70"
+        },
+        {
+          "name": "JAF, LED 71"
+        },
+        {
+          "name": "JAF, LED 72"
+        },
+        {
+          "name": "JAF, LED 73"
+        },
+        {
+          "name": "JAF, LED 74"
+        },
+        {
+          "name": "JAF, LED 75"
+        },
+        {
+          "name": "JAF, LED 76"
+        },
+        {
+          "name": "JAF, LED 77"
+        },
+        {
+          "name": "JAF, LED 78"
+        },
+        {
+          "name": "JAF, LED 79"
+        },
+        {
+          "name": "JAF, LED 80"
+        },
+        {
+          "name": "JARGB 1, LED 1"
+        },
+        {
+          "name": "JARGB 1, LED 2"
+        },
+        {
+          "name": "JARGB 1, LED 3"
+        },
+        {
+          "name": "JARGB 1, LED 4"
+        },
+        {
+          "name": "JARGB 1, LED 5"
+        },
+        {
+          "name": "JARGB 1, LED 6"
+        },
+        {
+          "name": "JARGB 1, LED 7"
+        },
+        {
+          "name": "JARGB 1, LED 8"
+        },
+        {
+          "name": "JARGB 1, LED 9"
+        },
+        {
+          "name": "JARGB 1, LED 10"
+        },
+        {
+          "name": "JARGB 1, LED 11"
+        },
+        {
+          "name": "JARGB 1, LED 12"
+        },
+        {
+          "name": "JARGB 1, LED 13"
+        },
+        {
+          "name": "JARGB 1, LED 14"
+        },
+        {
+          "name": "JARGB 1, LED 15"
+        },
+        {
+          "name": "JARGB 1, LED 16"
+        },
+        {
+          "name": "JARGB 1, LED 17"
+        },
+        {
+          "name": "JARGB 1, LED 18"
+        },
+        {
+          "name": "JARGB 1, LED 19"
+        },
+        {
+          "name": "JARGB 1, LED 20"
+        },
+        {
+          "name": "JARGB 1, LED 21"
+        },
+        {
+          "name": "JARGB 1, LED 22"
+        },
+        {
+          "name": "JARGB 1, LED 23"
+        },
+        {
+          "name": "JARGB 1, LED 24"
+        },
+        {
+          "name": "JARGB 1, LED 25"
+        },
+        {
+          "name": "JARGB 1, LED 26"
+        },
+        {
+          "name": "JARGB 1, LED 27"
+        },
+        {
+          "name": "JARGB 1, LED 28"
+        },
+        {
+          "name": "JARGB 1, LED 29"
+        },
+        {
+          "name": "JARGB 1, LED 30"
+        },
+        {
+          "name": "JARGB 1, LED 31"
+        },
+        {
+          "name": "JARGB 1, LED 32"
+        },
+        {
+          "name": "JARGB 1, LED 33"
+        },
+        {
+          "name": "JARGB 1, LED 34"
+        },
+        {
+          "name": "JARGB 1, LED 35"
+        },
+        {
+          "name": "JARGB 1, LED 36"
+        },
+        {
+          "name": "JARGB 1, LED 37"
+        },
+        {
+          "name": "JARGB 1, LED 38"
+        },
+        {
+          "name": "JARGB 1, LED 39"
+        },
+        {
+          "name": "JARGB 1, LED 40"
+        },
+        {
+          "name": "JARGB 1, LED 41"
+        },
+        {
+          "name": "JARGB 1, LED 42"
+        },
+        {
+          "name": "JARGB 1, LED 43"
+        },
+        {
+          "name": "JARGB 1, LED 44"
+        },
+        {
+          "name": "JARGB 1, LED 45"
+        },
+        {
+          "name": "JARGB 1, LED 46"
+        },
+        {
+          "name": "JARGB 1, LED 47"
+        },
+        {
+          "name": "JARGB 1, LED 48"
+        },
+        {
+          "name": "JARGB 1, LED 49"
+        },
+        {
+          "name": "JARGB 1, LED 50"
+        },
+        {
+          "name": "JARGB 1, LED 51"
+        },
+        {
+          "name": "JARGB 1, LED 52"
+        },
+        {
+          "name": "JARGB 1, LED 53"
+        },
+        {
+          "name": "JARGB 1, LED 54"
+        },
+        {
+          "name": "JARGB 1, LED 55"
+        },
+        {
+          "name": "JARGB 1, LED 56"
+        },
+        {
+          "name": "JARGB 1, LED 57"
+        },
+        {
+          "name": "JARGB 1, LED 58"
+        },
+        {
+          "name": "JARGB 1, LED 59"
+        },
+        {
+          "name": "JARGB 1, LED 60"
+        },
+        {
+          "name": "JARGB 1, LED 61"
+        },
+        {
+          "name": "JARGB 1, LED 62"
+        },
+        {
+          "name": "JARGB 1, LED 63"
+        },
+        {
+          "name": "JARGB 1, LED 64"
+        },
+        {
+          "name": "JARGB 1, LED 65"
+        },
+        {
+          "name": "JARGB 1, LED 66"
+        },
+        {
+          "name": "JARGB 1, LED 67"
+        },
+        {
+          "name": "JARGB 1, LED 68"
+        },
+        {
+          "name": "JARGB 1, LED 69"
+        },
+        {
+          "name": "JARGB 1, LED 70"
+        },
+        {
+          "name": "JARGB 1, LED 71"
+        },
+        {
+          "name": "JARGB 1, LED 72"
+        },
+        {
+          "name": "JARGB 1, LED 73"
+        },
+        {
+          "name": "JARGB 1, LED 74"
+        },
+        {
+          "name": "JARGB 1, LED 75"
+        },
+        {
+          "name": "JARGB 1, LED 76"
+        },
+        {
+          "name": "JARGB 1, LED 77"
+        },
+        {
+          "name": "JARGB 1, LED 78"
+        },
+        {
+          "name": "JARGB 1, LED 79"
+        },
+        {
+          "name": "JARGB 1, LED 80"
+        },
+        {
+          "name": "JARGB 2, LED 1"
+        },
+        {
+          "name": "JARGB 2, LED 2"
+        },
+        {
+          "name": "JARGB 2, LED 3"
+        },
+        {
+          "name": "JARGB 2, LED 4"
+        },
+        {
+          "name": "JARGB 2, LED 5"
+        },
+        {
+          "name": "JARGB 2, LED 6"
+        },
+        {
+          "name": "JARGB 2, LED 7"
+        },
+        {
+          "name": "JARGB 2, LED 8"
+        },
+        {
+          "name": "JARGB 2, LED 9"
+        },
+        {
+          "name": "JARGB 2, LED 10"
+        },
+        {
+          "name": "JARGB 2, LED 11"
+        },
+        {
+          "name": "JARGB 2, LED 12"
+        },
+        {
+          "name": "JARGB 2, LED 13"
+        },
+        {
+          "name": "JARGB 2, LED 14"
+        },
+        {
+          "name": "JARGB 2, LED 15"
+        },
+        {
+          "name": "JARGB 2, LED 16"
+        },
+        {
+          "name": "JARGB 2, LED 17"
+        },
+        {
+          "name": "JARGB 2, LED 18"
+        },
+        {
+          "name": "JARGB 2, LED 19"
+        },
+        {
+          "name": "JARGB 2, LED 20"
+        },
+        {
+          "name": "JARGB 2, LED 21"
+        },
+        {
+          "name": "JARGB 2, LED 22"
+        },
+        {
+          "name": "JARGB 2, LED 23"
+        },
+        {
+          "name": "JARGB 2, LED 24"
+        },
+        {
+          "name": "JARGB 2, LED 25"
+        },
+        {
+          "name": "JARGB 2, LED 26"
+        },
+        {
+          "name": "JARGB 2, LED 27"
+        },
+        {
+          "name": "JARGB 2, LED 28"
+        },
+        {
+          "name": "JARGB 2, LED 29"
+        },
+        {
+          "name": "JARGB 2, LED 30"
+        },
+        {
+          "name": "JARGB 2, LED 31"
+        },
+        {
+          "name": "JARGB 2, LED 32"
+        },
+        {
+          "name": "JARGB 2, LED 33"
+        },
+        {
+          "name": "JARGB 2, LED 34"
+        },
+        {
+          "name": "JARGB 2, LED 35"
+        },
+        {
+          "name": "JARGB 2, LED 36"
+        },
+        {
+          "name": "JARGB 2, LED 37"
+        },
+        {
+          "name": "JARGB 2, LED 38"
+        },
+        {
+          "name": "JARGB 2, LED 39"
+        },
+        {
+          "name": "JARGB 2, LED 40"
+        },
+        {
+          "name": "JARGB 2, LED 41"
+        },
+        {
+          "name": "JARGB 2, LED 42"
+        },
+        {
+          "name": "JARGB 2, LED 43"
+        },
+        {
+          "name": "JARGB 2, LED 44"
+        },
+        {
+          "name": "JARGB 2, LED 45"
+        },
+        {
+          "name": "JARGB 2, LED 46"
+        },
+        {
+          "name": "JARGB 2, LED 47"
+        },
+        {
+          "name": "JARGB 2, LED 48"
+        },
+        {
+          "name": "JARGB 2, LED 49"
+        },
+        {
+          "name": "JARGB 2, LED 50"
+        },
+        {
+          "name": "JARGB 2, LED 51"
+        },
+        {
+          "name": "JARGB 2, LED 52"
+        },
+        {
+          "name": "JARGB 2, LED 53"
+        },
+        {
+          "name": "JARGB 2, LED 54"
+        },
+        {
+          "name": "JARGB 2, LED 55"
+        },
+        {
+          "name": "JARGB 2, LED 56"
+        },
+        {
+          "name": "JARGB 2, LED 57"
+        },
+        {
+          "name": "JARGB 2, LED 58"
+        },
+        {
+          "name": "JARGB 2, LED 59"
+        },
+        {
+          "name": "JARGB 2, LED 60"
+        },
+        {
+          "name": "JARGB 2, LED 61"
+        },
+        {
+          "name": "JARGB 2, LED 62"
+        },
+        {
+          "name": "JARGB 2, LED 63"
+        },
+        {
+          "name": "JARGB 2, LED 64"
+        },
+        {
+          "name": "JARGB 2, LED 65"
+        },
+        {
+          "name": "JARGB 2, LED 66"
+        },
+        {
+          "name": "JARGB 2, LED 67"
+        },
+        {
+          "name": "JARGB 2, LED 68"
+        },
+        {
+          "name": "JARGB 2, LED 69"
+        },
+        {
+          "name": "JARGB 2, LED 70"
+        },
+        {
+          "name": "JARGB 2, LED 71"
+        },
+        {
+          "name": "JARGB 2, LED 72"
+        },
+        {
+          "name": "JARGB 2, LED 73"
+        },
+        {
+          "name": "JARGB 2, LED 74"
+        },
+        {
+          "name": "JARGB 2, LED 75"
+        },
+        {
+          "name": "JARGB 2, LED 76"
+        },
+        {
+          "name": "JARGB 2, LED 77"
+        },
+        {
+          "name": "JARGB 2, LED 78"
+        },
+        {
+          "name": "JARGB 2, LED 79"
+        },
+        {
+          "name": "JARGB 2, LED 80"
+        },
+        {
+          "name": "JARGB 3, LED 1"
+        },
+        {
+          "name": "JARGB 3, LED 2"
+        },
+        {
+          "name": "JARGB 3, LED 3"
+        },
+        {
+          "name": "JARGB 3, LED 4"
+        },
+        {
+          "name": "JARGB 3, LED 5"
+        },
+        {
+          "name": "JARGB 3, LED 6"
+        },
+        {
+          "name": "JARGB 3, LED 7"
+        },
+        {
+          "name": "JARGB 3, LED 8"
+        },
+        {
+          "name": "JARGB 3, LED 9"
+        },
+        {
+          "name": "JARGB 3, LED 10"
+        },
+        {
+          "name": "JARGB 3, LED 11"
+        },
+        {
+          "name": "JARGB 3, LED 12"
+        },
+        {
+          "name": "JARGB 3, LED 13"
+        },
+        {
+          "name": "JARGB 3, LED 14"
+        },
+        {
+          "name": "JARGB 3, LED 15"
+        },
+        {
+          "name": "JARGB 3, LED 16"
+        },
+        {
+          "name": "JARGB 3, LED 17"
+        },
+        {
+          "name": "JARGB 3, LED 18"
+        },
+        {
+          "name": "JARGB 3, LED 19"
+        },
+        {
+          "name": "JARGB 3, LED 20"
+        },
+        {
+          "name": "JARGB 3, LED 21"
+        },
+        {
+          "name": "JARGB 3, LED 22"
+        },
+        {
+          "name": "JARGB 3, LED 23"
+        },
+        {
+          "name": "JARGB 3, LED 24"
+        },
+        {
+          "name": "JARGB 3, LED 25"
+        },
+        {
+          "name": "JARGB 3, LED 26"
+        },
+        {
+          "name": "JARGB 3, LED 27"
+        },
+        {
+          "name": "JARGB 3, LED 28"
+        },
+        {
+          "name": "JARGB 3, LED 29"
+        },
+        {
+          "name": "JARGB 3, LED 30"
+        },
+        {
+          "name": "JARGB 3, LED 31"
+        },
+        {
+          "name": "JARGB 3, LED 32"
+        },
+        {
+          "name": "JARGB 3, LED 33"
+        },
+        {
+          "name": "JARGB 3, LED 34"
+        },
+        {
+          "name": "JARGB 3, LED 35"
+        },
+        {
+          "name": "JARGB 3, LED 36"
+        },
+        {
+          "name": "JARGB 3, LED 37"
+        },
+        {
+          "name": "JARGB 3, LED 38"
+        },
+        {
+          "name": "JARGB 3, LED 39"
+        },
+        {
+          "name": "JARGB 3, LED 40"
+        },
+        {
+          "name": "JARGB 3, LED 41"
+        },
+        {
+          "name": "JARGB 3, LED 42"
+        },
+        {
+          "name": "JARGB 3, LED 43"
+        },
+        {
+          "name": "JARGB 3, LED 44"
+        },
+        {
+          "name": "JARGB 3, LED 45"
+        },
+        {
+          "name": "JARGB 3, LED 46"
+        },
+        {
+          "name": "JARGB 3, LED 47"
+        },
+        {
+          "name": "JARGB 3, LED 48"
+        },
+        {
+          "name": "JARGB 3, LED 49"
+        },
+        {
+          "name": "JARGB 3, LED 50"
+        },
+        {
+          "name": "JARGB 3, LED 51"
+        },
+        {
+          "name": "JARGB 3, LED 52"
+        },
+        {
+          "name": "JARGB 3, LED 53"
+        },
+        {
+          "name": "JARGB 3, LED 54"
+        },
+        {
+          "name": "JARGB 3, LED 55"
+        },
+        {
+          "name": "JARGB 3, LED 56"
+        },
+        {
+          "name": "JARGB 3, LED 57"
+        },
+        {
+          "name": "JARGB 3, LED 58"
+        },
+        {
+          "name": "JARGB 3, LED 59"
+        },
+        {
+          "name": "JARGB 3, LED 60"
+        },
+        {
+          "name": "JARGB 3, LED 61"
+        },
+        {
+          "name": "JARGB 3, LED 62"
+        },
+        {
+          "name": "JARGB 3, LED 63"
+        },
+        {
+          "name": "JARGB 3, LED 64"
+        },
+        {
+          "name": "JARGB 3, LED 65"
+        },
+        {
+          "name": "JARGB 3, LED 66"
+        },
+        {
+          "name": "JARGB 3, LED 67"
+        },
+        {
+          "name": "JARGB 3, LED 68"
+        },
+        {
+          "name": "JARGB 3, LED 69"
+        },
+        {
+          "name": "JARGB 3, LED 70"
+        },
+        {
+          "name": "JARGB 3, LED 71"
+        },
+        {
+          "name": "JARGB 3, LED 72"
+        },
+        {
+          "name": "JARGB 3, LED 73"
+        },
+        {
+          "name": "JARGB 3, LED 74"
+        },
+        {
+          "name": "JARGB 3, LED 75"
+        },
+        {
+          "name": "JARGB 3, LED 76"
+        },
+        {
+          "name": "JARGB 3, LED 77"
+        },
+        {
+          "name": "JARGB 3, LED 78"
+        },
+        {
+          "name": "JARGB 3, LED 79"
+        },
+        {
+          "name": "JARGB 3, LED 80"
+        }
+      ],
+      "location": "HID: /dev/hidraw1",
+      "modes": [
+        {
+          "brightness": 10,
+          "brightness_max": 10,
+          "brightness_min": 10,
+          "color_mode": 1,
+          "colors_max": 0,
+          "colors_min": 0,
+          "direction": 0,
+          "flags": 32,
+          "name": "Direct",
+          "speed": 0,
+          "speed_max": 0,
+          "speed_min": 0
+        }
+      ],
+      "name": "MSI MYSTIC LIGHT",
+      "serial": "7E7525011601",
+      "type": 0,
+      "vendor": "MSI",
+      "version": "AP/LD  / ",
+      "zones": [
+        {
+          "display_name": "",
+          "flags": 4158,
+          "leds_count": 80,
+          "leds_max": 240,
+          "leds_min": 0,
+          "matrix_map": {
+            "height": 0,
+            "width": 0
+          },
+          "name": "JAF",
+          "type": 1
+        },
+        {
+          "display_name": "",
+          "flags": 4158,
+          "leds_count": 80,
+          "leds_max": 240,
+          "leds_min": 0,
+          "matrix_map": {
+            "height": 0,
+            "width": 0
+          },
+          "name": "JARGB 1",
+          "type": 1
+        },
+        {
+          "display_name": "",
+          "flags": 4158,
+          "leds_count": 80,
+          "leds_max": 240,
+          "leds_min": 0,
+          "matrix_map": {
+            "height": 0,
+            "width": 0
+          },
+          "name": "JARGB 2",
+          "type": 1
+        },
+        {
+          "display_name": "",
+          "flags": 4158,
+          "leds_count": 80,
+          "leds_max": 240,
+          "leds_min": 0,
+          "matrix_map": {
+            "height": 0,
+            "width": 0
+          },
+          "name": "JARGB 3",
+          "type": 1
+        }
+      ]
+    },
+    {
+      "active_mode": 0,
+      "colors": [
+        0,
+        0,
+        0,
+        0,
+        0
+      ],
+      "description": "ASUS monitor",
+      "display_name": "",
+      "flags": 1,
+      "leds": [
+        {
+          "name": "LED 0"
+        },
+        {
+          "name": "LED 1"
+        },
+        {
+          "name": "LED 2"
+        },
+        {
+          "name": "LED 3"
+        },
+        {
+          "name": "LED 4"
+        }
+      ],
+      "location": "HID: /dev/hidraw6",
+      "modes": [
+        {
+          "brightness": 0,
+          "brightness_max": 0,
+          "brightness_min": 0,
+          "color_mode": 1,
+          "colors_max": 0,
+          "colors_min": 0,
+          "direction": 0,
+          "flags": 32,
+          "name": "Direct",
+          "speed": 0,
+          "speed_max": 0,
+          "speed_min": 0
+        }
+      ],
+      "name": "Asus ROG SWIFT PG32UCDP",
+      "serial": "9876543210",
+      "type": 20,
+      "vendor": "ASUS",
+      "version": "",
+      "zones": [
+        {
+          "display_name": "",
+          "flags": 0,
+          "leds_count": 5,
+          "leds_max": 5,
+          "leds_min": 5,
+          "matrix_map": {
+            "height": 0,
+            "width": 0
+          },
+          "name": "Monitor",
+          "type": 1
+        }
+      ]
+    }
+  ],
+  "profile_name": "Lights Off",
+  "profile_version": 6
+}
