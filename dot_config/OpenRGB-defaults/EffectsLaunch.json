@@ -1,0 +1,30 @@
+{
+  "Plugins": {
+    "plugins": [
+      {
+        "name": "OpenRGB Effects Plugin",
+        "enabled": true,
+        "description": "Provides a variety of custom effects"
+      },
+      {
+        "name": "OpenRGB Visual Map Plugin",
+        "enabled": true,
+        "description": "Group and organize your devices on a spatial map"
+      },
+      {
+        "name": "OpenRGB Hardware Sync Plugin",
+        "enabled": false,
+        "description": "Sync colors with hardware measures"
+      }
+    ]
+  },
+  "ProfileManager": {
+    "open_profile": {
+      "enabled": true,
+      "name": "Aurora"
+    }
+  },
+  "UserInterface": {
+    "minimize_on_close": true
+  }
+}

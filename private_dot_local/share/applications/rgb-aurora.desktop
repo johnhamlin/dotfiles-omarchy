@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=RGB Aurora
+Exec=/home/john/.local/bin/rgb-scene aurora
+Icon=OpenRGB
+Terminal=false
+Categories=Utility;

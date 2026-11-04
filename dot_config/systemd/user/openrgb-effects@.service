@@ -1,0 +1,12 @@
+[Unit]
+Description=OpenRGB animated lighting - %i
+PartOf=graphical-session.target
+After=graphical-session.target
+ConditionPathExists=%t/openrgb-scenes/%i/OpenRGB.json
+
+[Service]
+Type=exec
+ExecStart=/usr/bin/openrgb --config %t/openrgb-scenes/%i --noautoconnect --gui --startminimized --loglevel 4 --verbose
+Restart=no
+KillSignal=SIGINT
+TimeoutStopSec=10

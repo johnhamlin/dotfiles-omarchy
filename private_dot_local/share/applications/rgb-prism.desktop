@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=RGB Prism
+Exec=/home/john/.local/bin/rgb-scene prism
+Icon=OpenRGB
+Terminal=false
+Categories=Utility;

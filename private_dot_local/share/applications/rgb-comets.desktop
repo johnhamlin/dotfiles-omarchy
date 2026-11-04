@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=RGB Neon Comets
+Exec=/home/john/.local/bin/rgb-scene comets
+Icon=OpenRGB
+Terminal=false
+Categories=Utility;

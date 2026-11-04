@@ -1,0 +1,110 @@
+{
+  "profile_name": "Aurora",
+  "profile_version": 6,
+  "controllers": [],
+  "plugins": {
+    "OpenRGB Effects Plugin": {
+      "version": 2,
+      "Effects": [
+        {
+          "EffectClassName": "CustomGradientWave",
+          "CustomName": "Aurora",
+          "FPS": 30,
+          "Speed": 12,
+          "Slider2Val": 50,
+          "RandomColors": false,
+          "AllowOnlyFirst": false,
+          "Brightness": 55,
+          "Temperature": 0,
+          "Tint": 0,
+          "UserColors": [
+            13434624,
+            16724889
+          ],
+          "AutoStart": true,
+          "ControllerZones": [
+            {
+              "name": "MSI MYSTIC LIGHT",
+              "location": "HID: /dev/hidraw1",
+              "serial": "7E7525011601",
+              "description": "MSI Mystic Light Device (761-byte)",
+              "version": "AP/LD  / ",
+              "vendor": "MSI",
+              "zone_idx": 0,
+              "reverse": false,
+              "self_brightness": 100,
+              "is_segment": false,
+              "segment_idx": -1
+            },
+            {
+              "name": "MSI MYSTIC LIGHT",
+              "location": "HID: /dev/hidraw1",
+              "serial": "7E7525011601",
+              "description": "MSI Mystic Light Device (761-byte)",
+              "version": "AP/LD  / ",
+              "vendor": "MSI",
+              "zone_idx": 1,
+              "reverse": true,
+              "self_brightness": 100,
+              "is_segment": false,
+              "segment_idx": -1
+            },
+            {
+              "name": "MSI MYSTIC LIGHT",
+              "location": "HID: /dev/hidraw1",
+              "serial": "7E7525011601",
+              "description": "MSI Mystic Light Device (761-byte)",
+              "version": "AP/LD  / ",
+              "vendor": "MSI",
+              "zone_idx": 2,
+              "reverse": false,
+              "self_brightness": 100,
+              "is_segment": false,
+              "segment_idx": -1
+            },
+            {
+              "name": "MSI MYSTIC LIGHT",
+              "location": "HID: /dev/hidraw1",
+              "serial": "7E7525011601",
+              "description": "MSI Mystic Light Device (761-byte)",
+              "version": "AP/LD  / ",
+              "vendor": "MSI",
+              "zone_idx": 3,
+              "reverse": true,
+              "self_brightness": 100,
+              "is_segment": false,
+              "segment_idx": -1
+            },
+            {
+              "name": "Asus ROG SWIFT PG32UCDP",
+              "location": "HID: /dev/hidraw6",
+              "serial": "9876543210",
+              "description": "ASUS monitor",
+              "version": "",
+              "vendor": "ASUS",
+              "zone_idx": 0,
+              "reverse": false,
+              "self_brightness": 100,
+              "is_segment": false,
+              "segment_idx": -1
+            }
+          ],
+          "SelectAll": false,
+          "CustomSettings": {
+            "colors": [
+              3019270,
+              11848704,
+              16736824,
+              13643946,
+              3019270
+            ],
+            "spread": 1,
+            "direction": 0,
+            "height": 100,
+            "width": 100
+          }
+        }
+      ]
+    }
+  }
+}

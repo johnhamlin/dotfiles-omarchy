@@ -1,0 +1,40 @@
+#!/usr/bin/env bash
+set -euo pipefail
+
+declare -A profiles=(
+    [aurora]="Aurora"
+    [solar]="Solar Flare"
+    [comets]="Neon Comets"
+    [starlight]="Starlight"
+    [prism]="Prism"
+    [cyan]="Cyan Violet"
+    [amber]="Warm Amber"
+    [off]="Lights Off"
+)
+scene=${1:-aurora}
+if [[ -z ${profiles[$scene]+present} ]]; then
+    printf 'Usage: rgb-scene {aurora|solar|comets|starlight|prism|cyan|amber|off}\n' >&2
+    exit 2
+fi
+config="$HOME/.config/OpenRGB-defaults"
+exec 9>"${XDG_RUNTIME_DIR:?}/openrgb-scene.lock"
+flock -w 20 9
+
+systemctl --user stop 'openrgb-effects@*.service'
+case "$scene" in
+    cyan|amber|off)
+        exec /usr/bin/openrgb --config "$config" --noautoconnect --profile "${profiles[$scene]}"
+        ;;
+esac
+runtime="${XDG_RUNTIME_DIR:?}/openrgb-scenes/$scene"
+mkdir -p "$runtime"
+cp -- "$config/Configuration.json" "$runtime/Configuration.json"
+ln -sfn -- "$config/profiles" "$runtime/profiles"
+python3 - "$config/EffectsLaunch.json" "$runtime/OpenRGB.json" "${profiles[$scene]}" <<'PYSETTINGS'
+import json, sys
+from pathlib import Path
+settings = json.loads(Path(sys.argv[1]).read_text())
+settings["ProfileManager"]["open_profile"]["name"] = sys.argv[3]
+Path(sys.argv[2]).write_text(json.dumps(settings, indent=2) + "\n")
+PYSETTINGS
+systemctl --user start "openrgb-effects@$scene.service"

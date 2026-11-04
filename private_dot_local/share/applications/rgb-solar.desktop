@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=RGB Solar Flare
+Exec=/home/john/.local/bin/rgb-scene solar
+Icon=OpenRGB
+Terminal=false
+Categories=Utility;

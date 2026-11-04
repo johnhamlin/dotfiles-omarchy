@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=RGB Starlight
+Exec=/home/john/.local/bin/rgb-scene starlight
+Icon=OpenRGB
+Terminal=false
+Categories=Utility;

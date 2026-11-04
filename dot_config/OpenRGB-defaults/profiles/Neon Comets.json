@@ -1,0 +1,115 @@
+{
+  "profile_name": "Neon Comets",
+  "profile_version": 6,
+  "controllers": [],
+  "plugins": {
+    "OpenRGB Effects Plugin": {
+      "version": 2,
+      "Effects": [
+        {
+          "EffectClassName": "Comet",
+          "CustomName": "Cyan Comet",
+          "FPS": 30,
+          "Speed": 22,
+          "Slider2Val": 40,
+          "RandomColors": false,
+          "AllowOnlyFirst": false,
+          "Brightness": 70,
+          "Temperature": 0,
+          "Tint": 0,
+          "UserColors": [
+            16770304
+          ],
+          "AutoStart": true,
+          "ControllerZones": [
+            {
+              "name": "MSI MYSTIC LIGHT",
+              "location": "HID: /dev/hidraw1",
+              "serial": "7E7525011601",
+              "description": "MSI Mystic Light Device (761-byte)",
+              "version": "AP/LD  / ",
+              "vendor": "MSI",
+              "zone_idx": 0,
+              "reverse": false,
+              "self_brightness": 100,
+              "is_segment": false,
+              "segment_idx": -1
+            },
+            {
+              "name": "MSI MYSTIC LIGHT",
+              "location": "HID: /dev/hidraw1",
+              "serial": "7E7525011601",
+              "description": "MSI Mystic Light Device (761-byte)",
+              "version": "AP/LD  / ",
+              "vendor": "MSI",
+              "zone_idx": 1,
+              "reverse": true,
+              "self_brightness": 100,
+              "is_segment": false,
+              "segment_idx": -1
+            },
+            {
+              "name": "Asus ROG SWIFT PG32UCDP",
+              "location": "HID: /dev/hidraw6",
+              "serial": "9876543210",
+              "description": "ASUS monitor",
+              "version": "",
+              "vendor": "ASUS",
+              "zone_idx": 0,
+              "reverse": false,
+              "self_brightness": 100,
+              "is_segment": false,
+              "segment_idx": -1
+            }
+          ],
+          "SelectAll": false
+        },
+        {
+          "EffectClassName": "Comet",
+          "CustomName": "Magenta Comet",
+          "FPS": 30,
+          "Speed": 18,
+          "Slider2Val": 45,
+          "RandomColors": false,
+          "AllowOnlyFirst": false,
+          "Brightness": 65,
+          "Temperature": 0,
+          "Tint": 0,
+          "UserColors": [
+            9377535
+          ],
+          "AutoStart": true,
+          "ControllerZones": [
+            {
+              "name": "MSI MYSTIC LIGHT",
+              "location": "HID: /dev/hidraw1",
+              "serial": "7E7525011601",
+              "description": "MSI Mystic Light Device (761-byte)",
+              "version": "AP/LD  / ",
+              "vendor": "MSI",
+              "zone_idx": 2,
+              "reverse": false,
+              "self_brightness": 100,
+              "is_segment": false,
+              "segment_idx": -1
+            },
+            {
+              "name": "MSI MYSTIC LIGHT",
+              "location": "HID: /dev/hidraw1",
+              "serial": "7E7525011601",
+              "description": "MSI Mystic Light Device (761-byte)",
+              "version": "AP/LD  / ",
+              "vendor": "MSI",
+              "zone_idx": 3,
+              "reverse": true,
+              "self_brightness": 100,
+              "is_segment": false,
+              "segment_idx": -1
+            }
+          ],
+          "SelectAll": false
+        }
+      ]
+    }
+  }
+}

@@ -1,6 +1,6 @@
 [Desktop Entry]
 Type=Application
 Name=OpenRGB Default Lighting
-Exec=/usr/bin/openrgb --config /home/john/.config/OpenRGB-defaults --noautoconnect --profile "Cyan Violet"
+Exec=/home/john/.local/bin/rgb-scene cyan
 Icon=OpenRGB
 Terminal=false
