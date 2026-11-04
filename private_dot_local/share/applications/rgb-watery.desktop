@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=RGB Watery
+Exec=/home/john/.local/bin/rgb-scene watery
+Icon=OpenRGB
+Terminal=false
+Categories=Utility;

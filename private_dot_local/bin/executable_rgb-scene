@@ -7,13 +7,15 @@ declare -A profiles=(
     [comets]="Neon Comets"
     [starlight]="Starlight"
     [prism]="Prism"
+    [watery]="Watery"
+    [neon]="Neon"
     [cyan]="Cyan Violet"
     [amber]="Warm Amber"
     [off]="Lights Off"
 )
 scene=${1:-aurora}
 if [[ -z ${profiles[$scene]+present} ]]; then
-    printf 'Usage: rgb-scene {aurora|solar|comets|starlight|prism|cyan|amber|off}\n' >&2
+    printf 'Usage: rgb-scene {aurora|solar|comets|starlight|prism|watery|neon|cyan|amber|off}\n' >&2
     exit 2
 fi
 config="$HOME/.config/OpenRGB-defaults"

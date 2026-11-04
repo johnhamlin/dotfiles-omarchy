@@ -1,0 +1,7 @@
+[Desktop Entry]
+Type=Application
+Name=RGB Neon
+Exec=/home/john/.local/bin/rgb-scene neon
+Icon=OpenRGB
+Terminal=false
+Categories=Utility;
