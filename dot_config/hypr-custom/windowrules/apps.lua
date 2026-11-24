@@ -31,6 +31,11 @@ hl.window_rule({ match = { class = ".*[Rr]esolve.*", float = true }, stay_focuse
 hl.window_rule({ match = { class = "steam_app_782330" }, monitor = "DP-1" })
 hl.window_rule({ match = { class = "steam_app_782330" }, idle_inhibit = "fullscreen" })
 
+-- T3 Code declares an HDR surface for plain desktop UI, so auto-HDR
+-- (render.cm_auto_hdr, default on) flipped DP-1 into HDR whenever it was
+-- fullscreen. ~/notes/nvidia-hyprland-optimization.md
+hl.window_rule({ match = { class = [[^com\.t3tools\.T3Code$]] }, no_auto_hdr = true })
+
 -- Teams — Electron app prone to focus-stealing on notifications
 hl.window_rule({ match = { class = "teams-for-linux" }, focus_on_activate = false })
 hl.window_rule({ match = { class = "teams-for-linux" }, no_initial_focus = true })

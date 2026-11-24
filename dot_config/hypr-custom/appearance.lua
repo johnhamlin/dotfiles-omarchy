@@ -110,16 +110,6 @@ hl.config({
   },
 })
 
--- HDR on DP-1 is switched only by hdr-mode and gaming-mode. The default (1)
--- flips the monitor into HDR whenever a fullscreen window declares an HDR
--- surface, which Electron apps such as T3 Code do for plain desktop UI.
--- ~/notes/nvidia-hyprland-optimization.md
-hl.config({
-  render = {
-    cm_auto_hdr = 0,
-  },
-})
-
 -- no_hardware_cursors is overridden later by input.lua.
 hl.config({
   cursor = {
