@@ -27,7 +27,7 @@ if [[ -f $LCK ]]; then
 else
   # playstation-mode leaves DP-1 disabled. The DP-1 rule below merges and would
   # keep it disabled, so going on would turn all three outputs off.
-  if ! hyprctl monitors -j | jq -e 'any(.[]; .name == "DP-1")' >/dev/null; then
+  if hyprctl monitors all -j | jq -e 'any(.[]; .name == "DP-1" and .disabled)' >/dev/null; then
     notify-send -u critical "Gaming mode unavailable" "DP-1 is off. Leave PlayStation mode first (SUPER+ALT+P)"
     exit 1
   fi

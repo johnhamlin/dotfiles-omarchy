@@ -254,6 +254,11 @@ class Helpers(unittest.TestCase):
         self.run_helper('playstation-mode', ok=False)  # DP-1 is the only output left
         self.assertEqual(len(self.payloads()), before)
 
+    def test_gaming_mode_still_starts_without_a_dp1(self):
+        self.set_desktop(monitors=[m for m in self.desktop()['monitors'] if m['name'] != 'DP-1'])
+        self.run_helper('gaming-mode')
+        self.assertTrue((self.base / 'run/gaming-mode.lck').exists())
+
     def test_playstation_mode_failures_send_nothing_or_report(self):
         self.playstation_desktop()
         self.run_helper('playstation-mode', ok=False, FAIL_EVAL='1')
