@@ -30,7 +30,6 @@ hl.window_rule({ match = { class = ".*[Rr]esolve.*", float = true }, stay_focuse
 -- DOOM Eternal — pin to DP-1 (HDR monitor); workspace 2 is on DP-1
 hl.window_rule({ match = { class = "steam_app_782330" }, monitor = "DP-1" })
 hl.window_rule({ match = { class = "steam_app_782330" }, idle_inhibit = "fullscreen" })
-hl.window_rule({ match = { class = "steam_app_782330" }, no_vrr = false })
 
 -- Teams — Electron app prone to focus-stealing on notifications
 hl.window_rule({ match = { class = "teams-for-linux" }, focus_on_activate = false })
@@ -126,6 +125,11 @@ hl.window_rule({ match = { class = "steam.*" }, opacity = "1 override 1 override
 hl.window_rule({ match = { class = "steam", title = "Steam" }, size = "1100 700" })
 hl.window_rule({ match = { class = "steam", title = "Friends List" }, size = "460 800" })
 hl.window_rule({ match = { class = "steam" }, idle_inhibit = "fullscreen" })
+
+-- Games keep VRR in either fullscreen kind. Proton names every game window
+-- steam_app_<appid> (Steam, Heroic and Lutris through umu too), and nested
+-- gamescope is "gamescope". This overrides the SUPER+F no_vrr rule in base.lua.
+hl.window_rule({ match = { class = "^(steam_app_.*|gamescope)$" }, no_vrr = false })
 
 -- Floating windows
 hl.window_rule({ match = { tag = "floating-window" }, float = true })
