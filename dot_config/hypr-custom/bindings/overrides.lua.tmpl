@@ -144,6 +144,7 @@ hl.bind("SUPER + CTRL + W", hl.dsp.exec_cmd("{{ .chezmoi.homeDir }}/.local/bin/o
 hl.bind("SUPER + CTRL + G", hl.dsp.exec_cmd("gaming-mode"), { description = "Toggle game mode" })
 hl.bind("SUPER + CTRL + P", hl.dsp.exec_cmd("game-pause"), { description = "Pause/resume game (Elden Ring)" })
 hl.bind("SUPER + SHIFT + P", hl.dsp.exec_cmd("hdr-mode"), { description = "Toggle HDR mode (DP-1 only)" })
+hl.bind("SUPER + ALT + P", hl.dsp.exec_cmd("playstation-mode"), { description = "Toggle PlayStation mode (DP-1 off)" })
 {{ if eq .formFactor "laptop" }}
 
 -- ─── Laptop-only hardware ────────────────────────────────────────────

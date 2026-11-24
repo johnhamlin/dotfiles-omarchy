@@ -52,6 +52,9 @@ hypr_ipc() {
     return 2
     ;;
   esac
+  # hyprctl reads any argument that starts with '-' as one of its own flags
+  # and prints usage, e.g. a chunk that opens with a Lua comment.
+  [[ $code == -* ]] && code=" $code"
   reply=$(hyprctl "$kind" "$code") || {
     printf 'hyprctl %s failed: %s\n' "$kind" "$code" >&2
     return 1

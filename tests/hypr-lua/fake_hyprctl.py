@@ -253,6 +253,8 @@ try:
             sys.exit(0)
         if len(argv) != 2:
             raise ValueError('expected exactly one payload argument, got %d' % (len(argv) - 1))
+        if argv[1].startswith('-'):
+            raise ValueError('usage: hyprctl [flags] <command>')  # hyprctl parses it as a flag, exit 1
         try:
             reply = run_lua(argv[0], argv[1])
         except LuaError as e:
@@ -280,7 +282,13 @@ try:
         save()
         print(s.get('config_errors', ''))
         sys.exit(0)
-    if argv[0] in ('monitors', 'workspaces', 'clients', 'binds') and argv[1:] == ['-j']:
+    if argv in (['monitors', '-j'], ['monitors', 'all', '-j']):
+        # `all` also lists outputs a rule disabled; the plain form leaves them out.
+        rows = [{**m, 'disabled': bool(s['monitor_rules'].get(m['name'], {}).get('disabled'))} for m in s['monitors']]
+        save()
+        print(json.dumps([m for m in rows if 'all' in argv or not m['disabled']]))
+        sys.exit(0)
+    if argv[0] in ('workspaces', 'clients', 'binds') and argv[1:] == ['-j']:
         save()
         print(json.dumps(s[argv[0]]))
         sys.exit(0)

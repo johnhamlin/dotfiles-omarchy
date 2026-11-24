@@ -1,0 +1,54 @@
+#!/usr/bin/env bash
+# Toggle PlayStation mode: hand DP-1 (the ASUS) to the console on its other
+# input and keep working on the remaining monitors.
+#
+# ON disables DP-1 at runtime and slides every monitor to its right into the
+# hole, so the pointer still travels between the side monitors. Workspaces 1-3
+# move to another monitor and stay reachable. OFF replays monitors.lua (the
+# layout of record) and re-enables DP-1; its workspace rules pull 1-3 back.
+#
+# State is read from the compositor, not a lock file: a reload or a new session
+# ends the mode by itself, and the next press must see that.
+# hl.monitor merges into the existing rule, so OFF has to say disabled = false.
+set -euo pipefail
+. "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
+
+OUT=DP-1
+LAYOUT="$HOME/.config/hypr/monitors.lua"
+
+fail() {
+  printf '%s\n' "$1" >&2
+  notify-send -u critical "PlayStation mode" "$1"
+  exit 1
+}
+
+monitors=$(hyprctl monitors all -j) || fail "hyprctl monitors failed"
+state=$(jq -r --arg o "$OUT" '
+  (map(select(.name == $o)) | first) as $m
+  | if $m == null then "absent"
+    elif $m.disabled then "off"
+    elif any(.[]; .name != $o and (.disabled | not)) then "on"
+    else "alone" end' <<<"$monitors") || fail "unexpected monitor list"
+
+case $state in
+  absent) fail "$OUT is not connected" ;;
+  alone) fail "$OUT is the only active monitor (gaming mode?)" ;;
+  on)
+    # Logical width of DP-1, then one position rule per monitor right of it.
+    shifts=$(jq -r --arg o "$OUT" '
+      def lw: (if (.transform // 0) % 2 == 1 then .height else .width end) / .scale | round;
+      (map(select(.name == $o)) | first) as $m
+      | ($m | lw) as $w
+      | .[] | select(.name != $o and (.disabled | not) and .x >= $m.x + $w)
+      | "hl.monitor({ output = \(.name | tojson), position = \"\(.x - $w)x\(.y)\" })"' <<<"$monitors")
+    hypr_ipc eval "hl.monitor({ output = \"$OUT\", disabled = true })
+$shifts" || fail "Could not turn $OUT off. Press again or run: hyprctl reload"
+    notify-send "PlayStation mode ON" "$OUT off; switch its input to the console"
+    ;;
+  off)
+    [[ -r $LAYOUT ]] || fail "Cannot read $LAYOUT. Run: hyprctl reload"
+    hypr_ipc eval "$(<"$LAYOUT")
+hl.monitor({ output = \"$OUT\", disabled = false })" || fail "Could not restore $OUT. Run: hyprctl reload"
+    notify-send "PlayStation mode OFF" "$OUT back; switch its input to DisplayPort"
+    ;;
+esac

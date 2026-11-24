@@ -25,6 +25,12 @@ if [[ -f $LCK ]]; then
   fi
   notify-send "Gaming mode OFF" "Monitors + effects restored"
 else
+  # playstation-mode leaves DP-1 disabled. The DP-1 rule below merges and would
+  # keep it disabled, so going on would turn all three outputs off.
+  if ! hyprctl monitors -j | jq -e 'any(.[]; .name == "DP-1")' >/dev/null; then
+    notify-send -u critical "Gaming mode unavailable" "DP-1 is off. Leave PlayStation mode first (SUPER+ALT+P)"
+    exit 1
+  fi
   touch "$LCK"
   # One chunk: side outputs off, forced HDR on DP-1 (cm,hdr not cm,auto: auto's
   # content-driven switch provably fails to engage for gamescope HDR content on
