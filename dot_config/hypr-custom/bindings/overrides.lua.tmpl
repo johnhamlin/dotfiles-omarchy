@@ -33,11 +33,21 @@ hl.bind("SUPER + K", hl.dsp.focus({ direction = "u" }), { description = "Move fo
 hl.bind("SUPER + L", hl.dsp.focus({ direction = "r" }), { description = "Move focus right" })
 hl.bind("SUPER + CTRL + J", hl.dsp.layout("togglesplit"), { description = "Toggle window split" })
 
--- Swap with vim keys. Omarchy only ships the arrow-key versions (still live).
-hl.bind("SUPER + SHIFT + H", hl.dsp.window.swap({ direction = "l" }), { description = "Swap window left" })
-hl.bind("SUPER + SHIFT + J", hl.dsp.window.swap({ direction = "d" }), { description = "Swap window down" })
-hl.bind("SUPER + SHIFT + K", hl.dsp.window.swap({ direction = "u" }), { description = "Swap window up" })
-hl.bind("SUPER + SHIFT + L", hl.dsp.window.swap({ direction = "r" }), { description = "Swap window right" })
+-- Swap with vim and arrow keys via compat.swap_window to work around Hyprland
+-- 0.57.2 leaving grouped windows on their old workspace/monitor after a
+-- cross-monitor swap (hyprwm/Hyprland#16408).
+hl.unbind("SUPER + SHIFT + LEFT")
+hl.unbind("SUPER + SHIFT + RIGHT")
+hl.unbind("SUPER + SHIFT + UP")
+hl.unbind("SUPER + SHIFT + DOWN")
+hl.bind("SUPER + SHIFT + LEFT", compat.swap_window("l"), { description = "Swap window to the left" })
+hl.bind("SUPER + SHIFT + RIGHT", compat.swap_window("r"), { description = "Swap window to the right" })
+hl.bind("SUPER + SHIFT + UP", compat.swap_window("u"), { description = "Swap window up" })
+hl.bind("SUPER + SHIFT + DOWN", compat.swap_window("d"), { description = "Swap window down" })
+hl.bind("SUPER + SHIFT + H", compat.swap_window("l"), { description = "Swap window left" })
+hl.bind("SUPER + SHIFT + J", compat.swap_window("d"), { description = "Swap window down" })
+hl.bind("SUPER + SHIFT + K", compat.swap_window("u"), { description = "Swap window up" })
+hl.bind("SUPER + SHIFT + L", compat.swap_window("r"), { description = "Swap window right" })
 
 -- Close window. Omarchy's SUPER+W is left bound as a harmless second way out.
 hl.bind("SUPER + Q", hl.dsp.window.close(), { description = "Close window" })
