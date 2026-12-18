@@ -1,0 +1,441 @@
+#!/usr/bin/env python3
+"""Waybar software display dimmer (hyprsunset) and DPMS display-off control."""
+
+from __future__ import annotations
+
+import argparse
+import contextlib
+from dataclasses import dataclass
+import fcntl
+import html
+import json
+import math
+import os
+from pathlib import Path
+import signal
+import subprocess
+import sys
+import tempfile
+import time
+
+MIN_GAMMA = 10
+MAX_GAMMA = 100
+MAX_DIM_PRESET = 90
+DEFAULT_DIM = 40
+DEFAULT_STEP = 10
+MIN_STEP = 1
+MAX_STEP = 90
+DEFAULT_OFF_DELAY = 0.5
+MAX_OFF_DELAY = 10.0
+NIGHTLIGHT_OFF_TEMP = 6000
+ICON_FULL = '\U000f00e0'
+ICON_DIMMED = '\U000f00df'
+ICON_ERROR = '\U000f0026'
+
+WAYBAR_SIGNAL = 11
+
+SUBPROCESS_TIMEOUT = 5.0
+START_TIMEOUT = 3.0
+START_POLL_INTERVAL = 0.05
+STOP_TIMEOUT = 2.0
+STOP_POLL_INTERVAL = 0.05
+
+
+@dataclass(frozen=True)
+class DisplayState:
+    gamma: int
+    hyprsunset_running: bool
+    temperature: int | None
+    playstation_mode: bool
+    dim_preset: int
+
+
+def runtime_dir() -> Path:
+    base = os.environ.get('XDG_RUNTIME_DIR') or f'/run/user/{os.getuid()}'
+    return Path(base) / 'waybar-display'
+
+
+def run(*args: str, check: bool = True, timeout: float = SUBPROCESS_TIMEOUT) -> subprocess.CompletedProcess[str]:
+    return subprocess.run(args, check=check, capture_output=True, text=True, timeout=timeout)
+
+
+def parse_gamma(output: str) -> int:
+    text = output.strip()
+    try:
+        value = float(text)
+    except ValueError as exc:
+        raise RuntimeError(f'Unexpected hyprsunset gamma output: {text!r}') from exc
+    if not math.isfinite(value):
+        raise RuntimeError(f'Non-finite hyprsunset gamma output: {text!r}')
+    return max(MIN_GAMMA, min(MAX_GAMMA, round(value)))
+
+
+def parse_temperature(output: str) -> int | None:
+    text = output.strip()
+    if not text:
+        return None
+    try:
+        value = float(text)
+    except ValueError:
+        return None
+    if not math.isfinite(value) or value <= 0:
+        return None
+    return round(value)
+
+
+def is_ok_reply(output: str) -> bool:
+    return output.strip() == 'ok'
+
+
+def clamp_gamma(value: int) -> int:
+    return max(MIN_GAMMA, min(MAX_GAMMA, value))
+
+
+def read_dim_preset() -> int:
+    path = runtime_dir() / 'dim-level'
+    try:
+        value = int(path.read_text(encoding='utf-8').strip())
+    except (OSError, ValueError):
+        return DEFAULT_DIM
+    if MIN_GAMMA <= value <= MAX_DIM_PRESET:
+        return value
+    return DEFAULT_DIM
+
+
+def write_dim_preset(level: int) -> None:
+    preset = max(MIN_GAMMA, min(MAX_DIM_PRESET, level))
+    target_dir = runtime_dir()
+    target_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    tmp_path: str | None = None
+    try:
+        with tempfile.NamedTemporaryFile(
+            mode='w',
+            encoding='utf-8',
+            dir=target_dir,
+            prefix='.dim-level.',
+            delete=False,
+        ) as handle:
+            tmp_path = handle.name
+            handle.write(f'{preset}\n')
+            handle.flush()
+        os.replace(tmp_path, target_dir / 'dim-level')
+        tmp_path = None
+    finally:
+        if tmp_path is not None:
+            try:
+                os.unlink(tmp_path)
+            except OSError:
+                pass
+
+
+@contextlib.contextmanager
+def state_lock(shared: bool = False):
+    target_dir = runtime_dir()
+    target_dir.mkdir(mode=0o700, parents=True, exist_ok=True)
+    with (target_dir / 'lock').open('a+', encoding='utf-8') as lock_file:
+        fcntl.flock(lock_file, fcntl.LOCK_SH if shared else fcntl.LOCK_EX)
+        try:
+            yield
+        finally:
+            fcntl.flock(lock_file, fcntl.LOCK_UN)
+
+
+def hyprsunset_pids() -> list[int]:
+    result = run('pgrep', '-u', str(os.getuid()), '-x', 'hyprsunset', check=False)
+    if result.returncode == 1:
+        return []
+    if result.returncode != 0:
+        detail = result.stderr.strip() or f'exit status {result.returncode}'
+        raise RuntimeError(f'Cannot enumerate hyprsunset processes: {detail}')
+    pids: list[int] = []
+    for token in result.stdout.split():
+        try:
+            pids.append(int(token))
+        except ValueError as exc:
+            raise RuntimeError(f'Unexpected pgrep output: {result.stdout.strip()!r}') from exc
+    return pids
+
+
+def query_gamma() -> int:
+    result = run('hyprctl', 'hyprsunset', 'gamma', check=False)
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip() or f'exit status {result.returncode}'
+        raise RuntimeError(f'Failed to query hyprsunset gamma: {detail}')
+    return parse_gamma(result.stdout)
+
+
+def query_temperature() -> int | None:
+    try:
+        result = run('hyprctl', 'hyprsunset', 'temperature', check=False)
+    except (OSError, subprocess.SubprocessError):
+        return None
+    if result.returncode != 0:
+        return None
+    return parse_temperature(result.stdout)
+
+
+def query_playstation_mode() -> bool:
+    try:
+        result = run('hyprctl', 'monitors', 'all', '-j', check=False)
+        if result.returncode != 0:
+            return False
+        monitors = json.loads(result.stdout)
+    except (OSError, subprocess.SubprocessError, ValueError):
+        return False
+    if not isinstance(monitors, list):
+        return False
+    return any(
+        isinstance(mon, dict) and mon.get('name') == 'DP-1' and mon.get('disabled') is True
+        for mon in monitors
+    )
+
+
+def query_state() -> DisplayState:
+    running = bool(hyprsunset_pids())
+    gamma = query_gamma() if running else MAX_GAMMA
+    temperature = query_temperature() if running else None
+    return DisplayState(
+        gamma=gamma,
+        hyprsunset_running=running,
+        temperature=temperature,
+        playstation_mode=query_playstation_mode(),
+        dim_preset=read_dim_preset(),
+    )
+
+
+def set_hyprsunset_gamma(level: int) -> None:
+    result = run('hyprctl', 'hyprsunset', 'gamma', str(level), check=False)
+    if result.returncode != 0 or not is_ok_reply(result.stdout):
+        detail = result.stderr.strip() or result.stdout.strip() or f'exit status {result.returncode}'
+        raise RuntimeError(f'Failed to set hyprsunset gamma to {level}: {detail}')
+
+
+def ensure_hyprsunset_running() -> None:
+    if hyprsunset_pids():
+        return
+    subprocess.Popen(
+        ['uwsm-app', '--', 'hyprsunset'],
+        stdin=subprocess.DEVNULL,
+        stdout=subprocess.DEVNULL,
+        stderr=subprocess.DEVNULL,
+        start_new_session=True,
+    )
+    deadline = time.monotonic() + START_TIMEOUT
+    last_error = 'hyprsunset did not become ready'
+    while True:
+        try:
+            query_gamma()
+            return
+        except (OSError, subprocess.SubprocessError, RuntimeError) as exc:
+            last_error = str(exc)
+        if time.monotonic() >= deadline:
+            raise RuntimeError(f'hyprsunset did not become ready: {last_error}')
+        time.sleep(START_POLL_INTERVAL)
+
+
+def stop_hyprsunset() -> None:
+    for pid in hyprsunset_pids():
+        try:
+            os.kill(pid, signal.SIGTERM)
+        except ProcessLookupError:
+            pass
+    deadline = time.monotonic() + STOP_TIMEOUT
+    while True:
+        if not hyprsunset_pids():
+            return
+        if time.monotonic() >= deadline:
+            raise RuntimeError('hyprsunset did not stop within timeout')
+        time.sleep(STOP_POLL_INTERVAL)
+
+
+def apply_gamma(level: int) -> None:
+    if not (MIN_GAMMA <= level <= MAX_GAMMA):
+        raise ValueError(f'Gamma level must be between {MIN_GAMMA} and {MAX_GAMMA}, got {level}')
+    if level < MAX_GAMMA:
+        ensure_hyprsunset_running()
+        set_hyprsunset_gamma(level)
+        write_dim_preset(level)
+        return
+    if not hyprsunset_pids():
+        return
+    set_hyprsunset_gamma(MAX_GAMMA)
+    if query_temperature() == NIGHTLIGHT_OFF_TEMP:
+        stop_hyprsunset()
+
+
+def signal_waybar() -> None:
+    result = run('pkill', f'-RTMIN+{WAYBAR_SIGNAL}', '-x', 'waybar', check=False)
+    if result.returncode not in (0, 1):
+        detail = result.stderr.strip() or f'exit status {result.returncode}'
+        raise RuntimeError(f'Failed to signal waybar: {detail}')
+
+
+def notify_error(message: str) -> None:
+    try:
+        run('notify-send', '-u', 'critical', 'Display control', message, check=False)
+    except (OSError, subprocess.SubprocessError):
+        pass
+
+
+def render_status(state: DisplayState) -> dict[str, str]:
+    if state.gamma < MAX_GAMMA:
+        text = f'{ICON_DIMMED} {state.gamma}%'
+        css_class = 'dimmed'
+        click_line = 'Left click: restore 100%'
+    else:
+        text = ICON_FULL
+        css_class = 'full'
+        click_line = f'Left click: dim to {state.dim_preset}%'
+
+    lines = [f'Display brightness: {state.gamma}%']
+    if state.playstation_mode:
+        lines.append('PlayStation mode active (side monitors)')
+    if state.temperature is not None and state.temperature != NIGHTLIGHT_OFF_TEMP:
+        lines.append(f'Nightlight: {state.temperature}K')
+    lines.extend([
+        '',
+        click_line,
+        'Scroll: adjust brightness (10%-100%)',
+        'Right click: turn displays off (move mouse or press key to wake)',
+    ])
+    return {
+        'text': text,
+        'class': css_class,
+        'tooltip': html.escape('\n'.join(lines)),
+    }
+
+
+def render_error(message: str) -> dict[str, str]:
+    return {
+        'text': ICON_ERROR,
+        'class': 'error',
+        'tooltip': html.escape(message),
+    }
+
+
+def current_gamma_unlocked() -> int:
+    return query_gamma() if hyprsunset_pids() else MAX_GAMMA
+
+
+def cmd_status() -> int:
+    try:
+        with state_lock(shared=True):
+            payload = render_status(query_state())
+    except Exception as exc:
+        payload = render_error(str(exc))
+    print(json.dumps(payload))
+    return 0
+
+
+def cmd_toggle_dim() -> None:
+    with state_lock():
+        gamma = current_gamma_unlocked()
+        target = MAX_GAMMA if gamma < MAX_GAMMA else read_dim_preset()
+        apply_gamma(target)
+    signal_waybar()
+
+
+def cmd_step(delta: int) -> None:
+    with state_lock():
+        gamma = current_gamma_unlocked()
+        apply_gamma(clamp_gamma(gamma + delta))
+    signal_waybar()
+
+
+def cmd_set(level: int) -> None:
+    with state_lock():
+        apply_gamma(level)
+    signal_waybar()
+
+
+def brightness_display_cmd() -> str:
+    sibling = Path(__file__).resolve().with_name('omarchy-brightness-display')
+    if sibling.is_file() and os.access(sibling, os.X_OK):
+        return str(sibling)
+    return 'omarchy-brightness-display'
+
+
+def cmd_off(delay: float) -> None:
+    if delay > 0:
+        time.sleep(delay)
+    result = run(brightness_display_cmd(), 'off', check=False)
+    if result.returncode != 0:
+        detail = result.stderr.strip() or result.stdout.strip() or f'exit status {result.returncode}'
+        raise RuntimeError(f'omarchy-brightness-display off failed: {detail}')
+
+
+def parse_step_arg(raw: str) -> int:
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f'step must be an integer: {raw!r}') from exc
+    if not (MIN_STEP <= value <= MAX_STEP):
+        raise argparse.ArgumentTypeError(f'step must be between {MIN_STEP} and {MAX_STEP}')
+    return value
+
+
+def parse_level_arg(raw: str) -> int:
+    try:
+        value = int(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f'level must be an integer: {raw!r}') from exc
+    if not (MIN_GAMMA <= value <= MAX_GAMMA):
+        raise argparse.ArgumentTypeError(f'level must be between {MIN_GAMMA} and {MAX_GAMMA}')
+    return value
+
+
+def parse_delay_arg(raw: str) -> float:
+    try:
+        value = float(raw)
+    except ValueError as exc:
+        raise argparse.ArgumentTypeError(f'delay must be a number: {raw!r}') from exc
+    if not math.isfinite(value) or not (0.0 <= value <= MAX_OFF_DELAY):
+        raise argparse.ArgumentTypeError(f'delay must be between 0 and {MAX_OFF_DELAY}')
+    return value
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(prog='waybar-display')
+    sub = parser.add_subparsers(dest='command')
+    sub.add_parser('status')
+    sub.add_parser('toggle-dim')
+
+    up_parser = sub.add_parser('up')
+    up_parser.add_argument('step', nargs='?', type=parse_step_arg, default=DEFAULT_STEP)
+
+    down_parser = sub.add_parser('down')
+    down_parser.add_argument('step', nargs='?', type=parse_step_arg, default=DEFAULT_STEP)
+
+    set_parser = sub.add_parser('set')
+    set_parser.add_argument('level', type=parse_level_arg)
+
+    off_parser = sub.add_parser('off')
+    off_parser.add_argument('--delay', type=parse_delay_arg, default=DEFAULT_OFF_DELAY)
+    return parser
+
+
+def main(argv: list[str] | None = None) -> int:
+    args = build_parser().parse_args(argv)
+    command = args.command or 'status'
+    if command == 'status':
+        return cmd_status()
+    try:
+        if command == 'toggle-dim':
+            cmd_toggle_dim()
+        elif command == 'up':
+            cmd_step(args.step)
+        elif command == 'down':
+            cmd_step(-args.step)
+        elif command == 'set':
+            cmd_set(args.level)
+        elif command == 'off':
+            cmd_off(args.delay)
+    except Exception as exc:
+        notify_error(str(exc))
+        print(f'waybar-display: {exc}', file=sys.stderr)
+        return 1
+    return 0
+
+
+if __name__ == '__main__':
+    raise SystemExit(main())
