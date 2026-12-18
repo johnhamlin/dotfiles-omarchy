@@ -1,0 +1,1112 @@
+#!/usr/bin/env python3
+"""Send Wayland clipboard content (text, image, or files) to iPhone via LocalSend v2.2."""
+
+from __future__ import annotations
+
+import argparse
+from contextlib import contextmanager
+from dataclasses import dataclass, field
+from datetime import datetime
+import hashlib
+import hmac
+import http.client
+import ipaddress
+import json
+import mimetypes
+import os
+from pathlib import Path
+import re
+import signal
+import socket
+import ssl
+import subprocess
+import sys
+import tempfile
+import threading
+import time
+from typing import Any, Iterator, Literal, Sequence
+import urllib.parse
+import uuid
+
+DEFAULT_PORT = 53317
+DEFAULT_TARGET_ALIAS = "John iPhone"
+DEFAULT_PREFS_PATH = Path.home() / ".local/share/org.localsend.localsend_app/shared_preferences.json"
+MULTICAST_GROUP = "224.0.0.167"
+MULTICAST_PORT = 53317
+PROTOCOL_VERSION = "2.2"
+MAX_INLINE_TEXT_BYTES = 65536
+MAX_IMAGE_BYTES = 64 * 1024 * 1024
+MAX_FILES_TOTAL_BYTES = 512 * 1024 * 1024
+CHUNK_SIZE = 65536
+
+IMAGE_MIME_TYPES: tuple[tuple[str, str], ...] = (
+    ("image/png", ".png"),
+    ("image/jpeg", ".jpg"),
+    ("image/webp", ".webp"),
+)
+
+TEXT_MIME_TYPES: tuple[str, ...] = (
+    "text/plain;charset=utf-8",
+    "text/plain",
+    "UTF8_STRING",
+)
+
+HTTP_ERROR_MESSAGES: dict[int, str] = {
+    401: "PIN required on receiver",
+    403: "Transfer rejected on receiver",
+    409: "Receiver is busy with another transfer",
+    422: "File checksum mismatch on receiver",
+}
+
+_HOST_LABEL_RE = re.compile(r"^[A-Za-z0-9](?:[A-Za-z0-9-]{0,61}[A-Za-z0-9])?$")
+_SHA256_HEX_RE = re.compile(r"^[0-9A-F]{64}$")
+
+
+class Clip2IphoneError(Exception):
+    """User-facing failure during clipboard preparation or LocalSend transfer."""
+
+
+class FingerprintMismatchError(Clip2IphoneError):
+    """Peer TLS certificate fingerprint did not match the pinned value."""
+
+
+class PeerUnreachableError(Clip2IphoneError):
+    """Target LocalSend peer could not be reached."""
+
+
+class TransferRejectedError(Clip2IphoneError):
+    """Receiver rejected or failed the LocalSend HTTP request."""
+
+
+class SupersededError(BaseException):
+    """Raised on SIGTERM when a newer clip2iphone invocation replaces this one."""
+
+
+@dataclass(frozen=True)
+class LocalIdentity:
+    alias: str
+    cert_pem: str = field(repr=False)
+    key_pem: str = field(repr=False)
+    fingerprint: str
+    port: int = DEFAULT_PORT
+
+
+@dataclass(frozen=True)
+class PeerTarget:
+    alias: str
+    host: str
+    port: int
+    fingerprint: str | None
+    protocol: str = "https"
+
+
+@dataclass(frozen=True)
+class UploadItem:
+    file_id: str
+    file_name: str
+    size: int
+    file_type: str
+    sha256: str
+    preview: str | None = None
+    data: bytes | None = None
+    path: Path | None = None
+
+
+@dataclass(frozen=True)
+class ClipboardPayload:
+    kind: Literal["text", "image", "files"]
+    items: tuple[UploadItem, ...]
+    summary: str
+
+
+@dataclass(frozen=True)
+class SendOutcome:
+    target: PeerTarget
+    payload: ClipboardPayload
+    uploaded_count: int
+    instant_text: bool = False
+
+
+def http_error_message(status: int) -> str:
+    return HTTP_ERROR_MESSAGES.get(status, f"Receiver returned HTTP {status}")
+
+
+def format_size(size: int) -> str:
+    if size < 1024:
+        return f"{size} B"
+    if size < 1024 * 1024:
+        return f"{size / 1024:.0f} KB" if size >= 10 * 1024 else f"{size / 1024:.1f} KB"
+    return f"{size / (1024 * 1024):.1f} MB"
+
+
+def _looks_like_host_or_ip(value: str) -> bool:
+    candidate = value.strip()
+    if not candidate or any(ch.isspace() for ch in candidate):
+        return False
+    stripped = candidate[1:-1] if candidate.startswith("[") and candidate.endswith("]") else candidate
+    try:
+        ipaddress.ip_address(stripped)
+        return True
+    except ValueError:
+        pass
+    if candidate.lower() == "localhost":
+        return True
+    if "." not in candidate:
+        return False
+    labels = candidate.rstrip(".").split(".")
+    return len(labels) >= 2 and all(_HOST_LABEL_RE.match(label) for label in labels)
+
+
+def _decode_json_field(raw: Any, field_name: str) -> Any:
+    if isinstance(raw, str):
+        try:
+            return json.loads(raw)
+        except json.JSONDecodeError as exc:
+            raise Clip2IphoneError(f"Malformed JSON in LocalSend preference '{field_name}'") from exc
+    return raw
+
+
+def load_prefs(prefs_path: Path = DEFAULT_PREFS_PATH) -> tuple[LocalIdentity, list[PeerTarget]]:
+    try:
+        raw_text = prefs_path.read_text(encoding="utf-8")
+    except OSError as exc:
+        raise Clip2IphoneError(f"Could not read LocalSend preferences at {prefs_path}: {exc.strerror or exc}") from exc
+    try:
+        prefs = json.loads(raw_text)
+    except json.JSONDecodeError as exc:
+        raise Clip2IphoneError(f"Invalid JSON in LocalSend preferences at {prefs_path}") from exc
+    if not isinstance(prefs, dict):
+        raise Clip2IphoneError(f"Unexpected format in LocalSend preferences at {prefs_path}")
+
+    alias_raw = prefs.get("flutter.ls_alias")
+    alias = alias_raw.strip() if isinstance(alias_raw, str) and alias_raw.strip() else socket.gethostname()
+    port_raw = prefs.get("flutter.ls_port")
+    port = (
+        int(port_raw)
+        if isinstance(port_raw, int) and not isinstance(port_raw, bool) and 1 <= port_raw <= 65535
+        else DEFAULT_PORT
+    )
+
+    sc_raw = prefs.get("flutter.ls_security_context")
+    sc = _decode_json_field(sc_raw, "flutter.ls_security_context")
+    if not isinstance(sc, dict):
+        raise Clip2IphoneError("LocalSend preferences do not contain a valid security context")
+
+    cert_pem = sc.get("certificate")
+    key_pem = sc.get("privateKey")
+    if not isinstance(cert_pem, str) or not cert_pem.strip() or not isinstance(key_pem, str) or not key_pem.strip():
+        raise Clip2IphoneError("LocalSend security context is missing certificate or private key")
+
+    cert_hash = sc.get("certificateHash")
+    if isinstance(cert_hash, str) and cert_hash.strip():
+        fingerprint = cert_hash.strip().upper()
+    else:
+        try:
+            der = ssl.PEM_cert_to_DER_cert(cert_pem)
+        except ValueError as exc:
+            raise Clip2IphoneError("LocalSend certificate is not valid PEM") from exc
+        fingerprint = hashlib.sha256(der).hexdigest().upper()
+
+    identity = LocalIdentity(
+        alias=alias,
+        cert_pem=cert_pem,
+        key_pem=key_pem,
+        fingerprint=fingerprint,
+        port=port,
+    )
+
+    favorites: list[PeerTarget] = []
+    fav_list = prefs.get("flutter.ls_favorites") or []
+    if not isinstance(fav_list, list):
+        raise Clip2IphoneError("LocalSend favorites entry is not a list")
+    for entry in fav_list:
+        fav = _decode_json_field(entry, "flutter.ls_favorites")
+        if not isinstance(fav, dict):
+            continue
+        fav_alias = str(fav.get("alias") or "").strip()
+        fav_ip = str(fav.get("ip") or "").strip()
+        if not fav_alias or not fav_ip:
+            continue
+        fav_port_raw = fav.get("port")
+        fav_port = (
+            int(fav_port_raw)
+            if isinstance(fav_port_raw, int) and not isinstance(fav_port_raw, bool) and 1 <= fav_port_raw <= 65535
+            else DEFAULT_PORT
+        )
+        fav_fp_raw = fav.get("fingerprint")
+        fav_fp = str(fav_fp_raw).strip().upper() if isinstance(fav_fp_raw, str) and fav_fp_raw.strip() else None
+        favorites.append(
+            PeerTarget(
+                alias=fav_alias,
+                host=fav_ip,
+                port=fav_port,
+                fingerprint=fav_fp,
+                protocol="https",
+            )
+        )
+
+    return identity, favorites
+
+
+def _with_overrides(
+    fav: PeerTarget,
+    port: int | None,
+    fingerprint: str | None,
+    protocol: str,
+) -> PeerTarget:
+    return PeerTarget(
+        alias=fav.alias,
+        host=fav.host,
+        port=port if port is not None else fav.port,
+        fingerprint=fingerprint if fingerprint is not None else fav.fingerprint,
+        protocol=protocol,
+    )
+
+
+def resolve_target(
+    favorites: Sequence[PeerTarget],
+    to: str | None = None,
+    port: int | None = None,
+    fingerprint: str | None = None,
+    protocol: str = "https",
+) -> PeerTarget:
+    spec = to.strip() if to else None
+    explicit_fp = fingerprint.strip().upper() if fingerprint and fingerprint.strip() else None
+
+    if spec:
+        for fav in favorites:
+            if fav.alias.casefold() == spec.casefold() or fav.host == spec:
+                return _with_overrides(fav, port, explicit_fp, protocol)
+        if _looks_like_host_or_ip(spec):
+            host = spec[1:-1] if spec.startswith("[") and spec.endswith("]") else spec
+            return PeerTarget(
+                alias=host,
+                host=host,
+                port=port if port is not None else DEFAULT_PORT,
+                fingerprint=explicit_fp,
+                protocol=protocol,
+            )
+        available = ", ".join(fav.alias for fav in favorites) or "(none)"
+        raise Clip2IphoneError(f"Unknown LocalSend target '{spec}'. Available favorites: {available}")
+
+    for fav in favorites:
+        if fav.alias.casefold() == DEFAULT_TARGET_ALIAS.casefold():
+            return _with_overrides(fav, port, explicit_fp, protocol)
+
+    if len(favorites) == 1:
+        return _with_overrides(favorites[0], port, explicit_fp, protocol)
+
+    available = ", ".join(fav.alias for fav in favorites) or "(none)"
+    raise Clip2IphoneError(f"Could not determine target device. Available favorites: {available}")
+
+
+def _summarize_text(text: str, byte_size: int) -> str:
+    for line in text.splitlines():
+        cleaned = line.strip()
+        if cleaned:
+            if len(cleaned) > 60:
+                return cleaned[:59] + "…"
+            return cleaned
+    return f"text ({format_size(byte_size)})"
+
+
+def build_text_payload(raw_bytes: bytes, now: datetime | None = None) -> ClipboardPayload:
+    if not raw_bytes:
+        raise Clip2IphoneError("Clipboard is empty")
+    text = raw_bytes.decode("utf-8", errors="replace")
+    file_id = str(uuid.uuid4())
+    digest = hashlib.sha256(raw_bytes).hexdigest()
+    if len(raw_bytes) <= MAX_INLINE_TEXT_BYTES:
+        file_name = f"{file_id}.txt"
+        preview: str | None = text
+    else:
+        ts = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
+        file_name = f"clipboard-{ts}.txt"
+        preview = None
+    item = UploadItem(
+        file_id=file_id,
+        file_name=file_name,
+        size=len(raw_bytes),
+        file_type="text/plain",
+        sha256=digest,
+        preview=preview,
+        data=raw_bytes,
+    )
+    return ClipboardPayload(kind="text", items=(item,), summary=_summarize_text(text, len(raw_bytes)))
+
+
+def build_image_payload(raw_bytes: bytes, mime: str, ext: str, now: datetime | None = None) -> ClipboardPayload:
+    if not raw_bytes:
+        raise Clip2IphoneError("Clipboard image is empty")
+    if len(raw_bytes) > MAX_IMAGE_BYTES:
+        raise Clip2IphoneError(f"Clipboard image exceeds {format_size(MAX_IMAGE_BYTES)} limit")
+    ts = (now or datetime.now()).strftime("%Y%m%d-%H%M%S")
+    file_name = f"clipboard-{ts}{ext}"
+    item = UploadItem(
+        file_id=str(uuid.uuid4()),
+        file_name=file_name,
+        size=len(raw_bytes),
+        file_type=mime,
+        sha256=hashlib.sha256(raw_bytes).hexdigest(),
+        preview=None,
+        data=raw_bytes,
+    )
+    fmt = ext.lstrip(".").upper()
+    return ClipboardPayload(kind="image", items=(item,), summary=f"image ({fmt}, {format_size(len(raw_bytes))})")
+
+
+def _sha256_file(path: Path) -> str:
+    hasher = hashlib.sha256()
+    with path.open("rb") as fh:
+        while True:
+            chunk = fh.read(CHUNK_SIZE)
+            if not chunk:
+                break
+            hasher.update(chunk)
+    return hasher.hexdigest()
+
+
+def build_files_payload(paths: Sequence[Path], from_clipboard: bool = False) -> ClipboardPayload:
+    if not paths:
+        raise Clip2IphoneError("No files specified")
+    items: list[UploadItem] = []
+    total_size = 0
+    for path in paths:
+        try:
+            if path.is_dir():
+                if from_clipboard:
+                    raise Clip2IphoneError("Folders cannot be sent via clipboard")
+                raise Clip2IphoneError(f"Folders cannot be sent: {path}")
+            if not path.is_file():
+                raise Clip2IphoneError(f"File not found or not a regular file: {path}")
+            size = path.stat().st_size
+            total_size += size
+            if total_size > MAX_FILES_TOTAL_BYTES:
+                raise Clip2IphoneError(f"Selected files exceed {format_size(MAX_FILES_TOTAL_BYTES)} limit")
+            mime, _ = mimetypes.guess_type(path.name)
+            digest = _sha256_file(path)
+        except OSError as exc:
+            raise Clip2IphoneError(f"Could not read file {path}: {exc.strerror or exc}") from exc
+        items.append(
+            UploadItem(
+                file_id=str(uuid.uuid4()),
+                file_name=path.name,
+                size=size,
+                file_type=mime or "application/octet-stream",
+                sha256=digest,
+                preview=None,
+                data=None,
+                path=path,
+            )
+        )
+    if len(items) == 1:
+        summary = f"{items[0].file_name} ({format_size(total_size)})"
+    else:
+        summary = f"{len(items)} files ({format_size(total_size)})"
+    return ClipboardPayload(kind="files", items=tuple(items), summary=summary)
+
+
+def _run_wl_paste(args: Sequence[str], wl_paste_cmd: str, timeout: float) -> subprocess.CompletedProcess[bytes]:
+    try:
+        return subprocess.run(
+            [wl_paste_cmd, *args],
+            capture_output=True,
+            timeout=timeout,
+            check=False,
+        )
+    except FileNotFoundError as exc:
+        raise Clip2IphoneError(f"{wl_paste_cmd} is not installed") from exc
+    except subprocess.TimeoutExpired as exc:
+        raise Clip2IphoneError("Timed out reading Wayland clipboard") from exc
+
+
+def _parse_local_file_uris(raw_bytes: bytes) -> list[Path] | None:
+    lines = [
+        line.strip()
+        for line in raw_bytes.decode("utf-8", errors="replace").splitlines()
+        if line.strip() and not line.lstrip().startswith("#")
+    ]
+    if not lines:
+        return None
+    paths: list[Path] = []
+    for line in lines:
+        parsed = urllib.parse.urlparse(line)
+        if parsed.scheme != "file" or parsed.netloc not in ("", "localhost"):
+            return None
+        paths.append(Path(urllib.parse.unquote(parsed.path)))
+    return paths
+
+
+def read_clipboard(wl_paste_cmd: str = "wl-paste") -> ClipboardPayload:
+    listed = _run_wl_paste(["--list-types"], wl_paste_cmd, timeout=3.0)
+    if listed.returncode != 0:
+        raise Clip2IphoneError("Clipboard is empty")
+    mime_types = [line.strip() for line in listed.stdout.decode("utf-8", errors="replace").splitlines() if line.strip()]
+    mime_set = set(mime_types)
+
+    if "text/uri-list" in mime_set:
+        uri_res = _run_wl_paste(["--no-newline", "--type", "text/uri-list"], wl_paste_cmd, timeout=3.0)
+        if uri_res.returncode == 0 and uri_res.stdout:
+            local_paths = _parse_local_file_uris(uri_res.stdout)
+            if local_paths is not None:
+                return build_files_payload(local_paths, from_clipboard=True)
+
+    for mime, ext in IMAGE_MIME_TYPES:
+        if mime in mime_set:
+            img_res = _run_wl_paste(["--no-newline", "--type", mime], wl_paste_cmd, timeout=10.0)
+            if img_res.returncode != 0:
+                raise Clip2IphoneError(f"Failed to read {mime} from clipboard")
+            return build_image_payload(img_res.stdout, mime, ext)
+
+    for mime in TEXT_MIME_TYPES:
+        if mime in mime_set:
+            txt_res = _run_wl_paste(["--no-newline", "--type", mime], wl_paste_cmd, timeout=5.0)
+            if txt_res.returncode != 0:
+                raise Clip2IphoneError("Clipboard is empty")
+            return build_text_payload(txt_res.stdout)
+
+    text_like = [m for m in mime_types if m.startswith("text/") or m in ("STRING", "UTF8_STRING")]
+    if text_like:
+        txt_res = _run_wl_paste(["--no-newline", "--type", text_like[0]], wl_paste_cmd, timeout=5.0)
+        if txt_res.returncode != 0 or not txt_res.stdout:
+            raise Clip2IphoneError("Clipboard is empty")
+        return build_text_payload(txt_res.stdout)
+
+    if mime_types:
+        preview_types = ", ".join(mime_types[:3])
+        raise Clip2IphoneError(f"Unsupported clipboard type: {preview_types}")
+
+    raise Clip2IphoneError("Clipboard is empty")
+
+
+def _write_private_file(path: Path, content: str) -> None:
+    fd = os.open(path, os.O_WRONLY | os.O_CREAT | os.O_EXCL, 0o600)
+    try:
+        with os.fdopen(fd, "w", encoding="utf-8") as fh:
+            fh.write(content)
+    except BaseException:
+        path.unlink(missing_ok=True)
+        raise
+
+
+def _private_temp_parent() -> str | None:
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
+    if not runtime_dir:
+        return None
+    try:
+        st = os.stat(runtime_dir)
+    except OSError:
+        return None
+    if st.st_uid == os.getuid() and (st.st_mode & 0o077) == 0:
+        return runtime_dir
+    return None
+
+
+def build_ssl_context(identity: LocalIdentity) -> ssl.SSLContext:
+    ctx = ssl.SSLContext(ssl.PROTOCOL_TLS_CLIENT)
+    ctx.check_hostname = False
+    ctx.verify_mode = ssl.CERT_NONE
+    with tempfile.TemporaryDirectory(prefix="clip2iphone-tls-", dir=_private_temp_parent()) as tmp_dir:
+        os.chmod(tmp_dir, 0o700)
+        cert_path = Path(tmp_dir) / "cert.pem"
+        key_path = Path(tmp_dir) / "key.pem"
+        _write_private_file(cert_path, identity.cert_pem)
+        _write_private_file(key_path, identity.key_pem)
+        try:
+            ctx.load_cert_chain(certfile=str(cert_path), keyfile=str(key_path))
+        except ssl.SSLError as exc:
+            raise Clip2IphoneError("Failed to load LocalSend client TLS certificate") from exc
+    return ctx
+
+
+def open_verified_connection(
+    target: PeerTarget,
+    ssl_ctx: ssl.SSLContext | None,
+    timeout: float,
+    *,
+    allow_unpinned: bool = False,
+) -> http.client.HTTPConnection:
+    if target.protocol == "http":
+        conn = http.client.HTTPConnection(target.host, target.port, timeout=timeout)
+        conn.connect()
+        return conn
+    if ssl_ctx is None:
+        raise Clip2IphoneError("TLS context is required for HTTPS LocalSend transfers")
+    if not target.fingerprint and not allow_unpinned:
+        raise Clip2IphoneError(
+            f"Refusing unpinned HTTPS transfer to {target.alias} ({target.host}); pass --fingerprint or --insecure"
+        )
+    conn = http.client.HTTPSConnection(target.host, target.port, timeout=timeout, context=ssl_ctx)
+    conn.connect()
+    try:
+        der = conn.sock.getpeercert(binary_form=True) if conn.sock is not None else None
+        if not der:
+            raise FingerprintMismatchError(f"Peer {target.alias} ({target.host}) did not present a TLS certificate")
+        actual = hashlib.sha256(der).hexdigest().upper()
+        if target.fingerprint:
+            expected = target.fingerprint.strip().upper()
+            if not _SHA256_HEX_RE.match(expected) or not hmac.compare_digest(actual, expected):
+                raise FingerprintMismatchError(
+                    f"Certificate fingerprint mismatch for {target.alias} ({target.host}): "
+                    f"expected {expected[:12]}..., got {actual[:12]}..."
+                )
+    except BaseException:
+        conn.close()
+        raise
+    return conn
+
+
+def probe_info(
+    target: PeerTarget,
+    ssl_ctx: ssl.SSLContext | None,
+    timeout: float = 2.0,
+    *,
+    allow_unpinned: bool = False,
+) -> dict[str, Any]:
+    conn: http.client.HTTPConnection | None = None
+    try:
+        conn = open_verified_connection(target, ssl_ctx, timeout=timeout, allow_unpinned=allow_unpinned)
+        conn.request("GET", "/api/localsend/v2/info")
+        resp = conn.getresponse()
+        body = resp.read()
+        if resp.status != 200:
+            raise PeerUnreachableError(f"{target.alias} info probe returned HTTP {resp.status}")
+        data = json.loads(body.decode("utf-8", errors="replace"))
+        if not isinstance(data, dict):
+            raise PeerUnreachableError(f"{target.alias} returned invalid info payload")
+        return data
+    except FingerprintMismatchError:
+        raise
+    except (OSError, http.client.HTTPException, ssl.SSLError, json.JSONDecodeError) as exc:
+        raise PeerUnreachableError(f"{target.alias} ({target.host}:{target.port}) is unreachable: {exc}") from exc
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _device_info(identity: LocalIdentity, protocol: str) -> dict[str, Any]:
+    return {
+        "alias": identity.alias,
+        "version": PROTOCOL_VERSION,
+        "deviceModel": "Linux",
+        "deviceType": "desktop",
+        "fingerprint": identity.fingerprint,
+        "port": identity.port,
+        "protocol": protocol,
+        "download": False,
+    }
+
+
+def _match_multicast_packet(
+    packet: bytes,
+    sender_ip: str,
+    identity: LocalIdentity,
+    target: PeerTarget,
+) -> PeerTarget | None:
+    if target.protocol != "https" or not target.fingerprint:
+        return None
+    expected_fp = target.fingerprint.strip().upper()
+    if not _SHA256_HEX_RE.match(expected_fp):
+        return None
+    try:
+        msg = json.loads(packet.decode("utf-8", errors="replace"))
+        if not isinstance(msg, dict):
+            return None
+        peer_fp = str(msg.get("fingerprint") or "").strip().upper()
+        if not _SHA256_HEX_RE.match(peer_fp):
+            return None
+        if peer_fp == identity.fingerprint.upper():
+            return None
+        if not hmac.compare_digest(peer_fp, expected_fp):
+            return None
+        port_raw = msg.get("port")
+        new_port = (
+            int(port_raw)
+            if isinstance(port_raw, int) and not isinstance(port_raw, bool) and 1 <= port_raw <= 65535
+            else target.port
+        )
+        return PeerTarget(
+            alias=target.alias,
+            host=sender_ip,
+            port=new_port,
+            fingerprint=expected_fp,
+            protocol=target.protocol,
+        )
+    except Exception:
+        return None
+
+
+def discover_peer_multicast(
+    identity: LocalIdentity,
+    target: PeerTarget,
+    listen_seconds: float = 0.5,
+) -> PeerTarget | None:
+    if listen_seconds <= 0 or target.protocol != "https" or not target.fingerprint:
+        return None
+    sock: socket.socket | None = None
+    try:
+        sock = socket.socket(socket.AF_INET, socket.SOCK_DGRAM, socket.IPPROTO_UDP)
+        sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEADDR, 1)
+        if hasattr(socket, "SO_REUSEPORT"):
+            try:
+                sock.setsockopt(socket.SOL_SOCKET, socket.SO_REUSEPORT, 1)
+            except OSError:
+                pass
+        sock.bind(("", MULTICAST_PORT))
+        mreq = socket.inet_aton(MULTICAST_GROUP) + socket.inet_aton("0.0.0.0")
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_ADD_MEMBERSHIP, mreq)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_TTL, 2)
+        sock.setsockopt(socket.IPPROTO_IP, socket.IP_MULTICAST_LOOP, 0)
+
+        announce = json.dumps({**_device_info(identity, target.protocol), "announce": True}).encode("utf-8")
+        sock.sendto(announce, (MULTICAST_GROUP, MULTICAST_PORT))
+
+        deadline = time.monotonic() + listen_seconds
+        while True:
+            remaining = deadline - time.monotonic()
+            if remaining <= 0:
+                return None
+            sock.settimeout(remaining)
+            try:
+                packet, (sender_ip, _sender_port) = sock.recvfrom(4096)
+            except TimeoutError:
+                return None
+            matched = _match_multicast_packet(packet, sender_ip, identity, target)
+            if matched is not None:
+                return matched
+    except OSError:
+        return None
+    finally:
+        if sock is not None:
+            sock.close()
+
+
+class Notifier:
+    def __init__(self, enabled: bool = True) -> None:
+        self.enabled = enabled
+        self._lock = threading.Lock()
+        self._notification_id: int | None = None
+
+    def notify(self, title: str, body: str, urgency: str | None = None) -> None:
+        if not self.enabled:
+            return
+        with self._lock:
+            cmd = ["notify-send", "-a", "LocalSend", "-i", "localsend", "-p"]
+            if urgency:
+                cmd.extend(["-u", urgency])
+            if self._notification_id is not None:
+                cmd.extend(["-r", str(self._notification_id)])
+            cmd.extend(["--", title, body])
+            try:
+                res = subprocess.run(cmd, capture_output=True, text=True, timeout=3, check=False)
+                if res.returncode == 0:
+                    out = res.stdout.strip()
+                    if out.isdigit():
+                        self._notification_id = int(out)
+            except (OSError, subprocess.SubprocessError):
+                pass
+
+
+def wait_for_peer(
+    identity: LocalIdentity,
+    target: PeerTarget,
+    ssl_ctx: ssl.SSLContext | None,
+    wait_seconds: float,
+    payload: ClipboardPayload,
+    notifier: Notifier,
+    *,
+    allow_unpinned: bool = False,
+) -> PeerTarget:
+    try:
+        probe_info(target, ssl_ctx, timeout=2.0, allow_unpinned=allow_unpinned)
+        return target
+    except PeerUnreachableError:
+        if wait_seconds <= 0:
+            raise
+
+    notifier.notify(
+        f"Waiting for {target.alias}",
+        f"Open LocalSend on {target.alias} to send {payload.summary}",
+    )
+
+    deadline = time.monotonic() + wait_seconds
+    while True:
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PeerUnreachableError(f"Timed out waiting for {target.alias} ({target.host}:{target.port})")
+
+        loop_start = time.monotonic()
+        try:
+            probe_info(target, ssl_ctx, timeout=min(2.0, max(0.2, remaining)), allow_unpinned=allow_unpinned)
+            return target
+        except PeerUnreachableError:
+            pass
+
+        remaining = deadline - time.monotonic()
+        if remaining <= 0:
+            raise PeerUnreachableError(f"Timed out waiting for {target.alias} ({target.host}:{target.port})")
+
+        discovered = discover_peer_multicast(identity, target, listen_seconds=min(0.5, remaining))
+        if discovered is not None:
+            try:
+                probe_info(
+                    discovered,
+                    ssl_ctx,
+                    timeout=min(2.0, max(0.2, deadline - time.monotonic())),
+                    allow_unpinned=False,
+                )
+                return discovered
+            except (PeerUnreachableError, FingerprintMismatchError):
+                pass
+
+        elapsed = time.monotonic() - loop_start
+        pause = min(0.35, max(0.0, deadline - time.monotonic()))
+        if elapsed < 0.35 and pause > 0:
+            time.sleep(pause)
+
+
+def _cancel_session_best_effort(
+    target: PeerTarget,
+    ssl_ctx: ssl.SSLContext | None,
+    session_id: str,
+    *,
+    allow_unpinned: bool = False,
+) -> None:
+    query = urllib.parse.urlencode({"sessionId": session_id})
+    conn: http.client.HTTPConnection | None = None
+    try:
+        conn = open_verified_connection(target, ssl_ctx, timeout=1.5, allow_unpinned=allow_unpinned)
+        conn.request("POST", f"/api/localsend/v2/cancel?{query}")
+        resp = conn.getresponse()
+        resp.read()
+    except BaseException:
+        pass
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def _upload_single_item(
+    target: PeerTarget,
+    ssl_ctx: ssl.SSLContext | None,
+    session_id: str,
+    item: UploadItem,
+    token: str,
+    timeout: float,
+    *,
+    allow_unpinned: bool = False,
+) -> None:
+    query = urllib.parse.urlencode({"sessionId": session_id, "fileId": item.file_id, "token": token})
+    path = f"/api/localsend/v2/upload?{query}"
+    conn: http.client.HTTPConnection | None = None
+    try:
+        conn = open_verified_connection(target, ssl_ctx, timeout=timeout, allow_unpinned=allow_unpinned)
+        conn.putrequest("POST", path)
+        conn.putheader("Content-Type", "application/octet-stream")
+        conn.putheader("Content-Length", str(item.size))
+        conn.endheaders()
+        if item.data is not None:
+            view = memoryview(item.data)
+            for offset in range(0, len(view), CHUNK_SIZE):
+                conn.send(view[offset : offset + CHUNK_SIZE])
+        elif item.path is not None:
+            with item.path.open("rb") as fh:
+                while True:
+                    chunk = fh.read(CHUNK_SIZE)
+                    if not chunk:
+                        break
+                    conn.send(chunk)
+        else:
+            raise Clip2IphoneError(f"Upload item {item.file_name} has neither bytes nor file path")
+
+        resp = conn.getresponse()
+        resp.read()
+        if resp.status not in (200, 204):
+            raise TransferRejectedError(http_error_message(resp.status))
+    except (FingerprintMismatchError, TransferRejectedError, Clip2IphoneError):
+        raise
+    except (OSError, http.client.HTTPException, ssl.SSLError) as exc:
+        raise Clip2IphoneError(f"Upload of {item.file_name} failed: {exc}") from exc
+    finally:
+        if conn is not None:
+            conn.close()
+
+
+def prepare_and_upload(
+    identity: LocalIdentity,
+    target: PeerTarget,
+    payload: ClipboardPayload,
+    ssl_ctx: ssl.SSLContext | None,
+    accept_timeout: float,
+    notifier: Notifier,
+    *,
+    allow_unpinned: bool = False,
+) -> SendOutcome:
+    files_meta: dict[str, dict[str, Any]] = {}
+    for item in payload.items:
+        meta: dict[str, Any] = {
+            "id": item.file_id,
+            "fileName": item.file_name,
+            "size": item.size,
+            "fileType": item.file_type,
+            "sha256": item.sha256,
+        }
+        if item.preview is not None:
+            meta["preview"] = item.preview
+        files_meta[item.file_id] = meta
+
+    prepare_body = json.dumps(
+        {
+            "info": _device_info(identity, target.protocol),
+            "files": files_meta,
+        }
+    ).encode("utf-8")
+
+    timer = threading.Timer(1.5, notifier.notify, args=(f"Accept on {target.alias}", payload.summary))
+    timer.daemon = True
+    timer.start()
+
+    conn: http.client.HTTPConnection | None = None
+    try:
+        conn = open_verified_connection(target, ssl_ctx, timeout=accept_timeout, allow_unpinned=allow_unpinned)
+        conn.request(
+            "POST",
+            "/api/localsend/v2/prepare-upload",
+            body=prepare_body,
+            headers={"Content-Type": "application/json"},
+        )
+        resp = conn.getresponse()
+        resp_body = resp.read()
+        status = resp.status
+    except (FingerprintMismatchError, Clip2IphoneError):
+        raise
+    except (OSError, http.client.HTTPException, ssl.SSLError) as exc:
+        raise Clip2IphoneError(f"Transfer negotiation with {target.alias} failed: {exc}") from exc
+    finally:
+        timer.cancel()
+        if conn is not None:
+            conn.close()
+
+    if status == 204:
+        return SendOutcome(target=target, payload=payload, uploaded_count=0, instant_text=True)
+
+    if status != 200:
+        raise TransferRejectedError(http_error_message(status))
+
+    try:
+        parsed = json.loads(resp_body.decode("utf-8", errors="replace"))
+    except json.JSONDecodeError as exc:
+        raise Clip2IphoneError("Receiver returned invalid JSON from prepare-upload") from exc
+
+    session_id = parsed.get("sessionId") if isinstance(parsed, dict) else None
+    tokens = parsed.get("files") if isinstance(parsed, dict) else None
+    if not isinstance(session_id, str) or not session_id or not isinstance(tokens, dict):
+        raise Clip2IphoneError("Receiver response missing sessionId or file tokens")
+
+    items_by_id = {item.file_id: item for item in payload.items}
+    upload_timeout = max(accept_timeout, 60.0)
+    uploaded = 0
+    try:
+        for file_id, token in tokens.items():
+            item = items_by_id.get(file_id)
+            if item is None or not isinstance(token, str):
+                continue
+            _upload_single_item(
+                target,
+                ssl_ctx,
+                session_id,
+                item,
+                token,
+                timeout=upload_timeout,
+                allow_unpinned=allow_unpinned,
+            )
+            uploaded += 1
+    except BaseException:
+        _cancel_session_best_effort(target, ssl_ctx, session_id, allow_unpinned=allow_unpinned)
+        raise
+
+    if uploaded == 0:
+        _cancel_session_best_effort(target, ssl_ctx, session_id, allow_unpinned=allow_unpinned)
+        raise TransferRejectedError(f"{target.alias} accepted no files for upload")
+
+    return SendOutcome(target=target, payload=payload, uploaded_count=uploaded, instant_text=False)
+
+
+def pid_file_path() -> Path:
+    runtime_dir = os.environ.get("XDG_RUNTIME_DIR")
+    if runtime_dir:
+        return Path(runtime_dir) / "clip2iphone.pid"
+    return Path(f"/tmp/clip2iphone-{os.getuid()}.pid")
+
+
+def _pid_is_alive(pid: int) -> bool:
+    try:
+        os.kill(pid, 0)
+    except OSError:
+        return False
+    try:
+        stat_text = Path(f"/proc/{pid}/stat").read_text(encoding="utf-8")
+        fields = stat_text.rsplit(")", 1)[1].split()
+        return fields[0] != "Z"
+    except (OSError, IndexError):
+        return True
+
+
+def _is_clip2iphone_process(pid: int) -> bool:
+    try:
+        raw = Path(f"/proc/{pid}/cmdline").read_bytes()
+    except OSError:
+        return False
+    argv = [part.decode("utf-8", errors="replace") for part in raw.split(b"\0") if part]
+    if not argv:
+        return False
+    valid_names = {"clip2iphone", "executable_clip2iphone"}
+    if Path(argv[0]).name in valid_names:
+        return True
+    return len(argv) >= 2 and Path(argv[1]).name in valid_names
+
+
+def supersede_existing_instance(pid_path: Path) -> None:
+    try:
+        raw = pid_path.read_text(encoding="utf-8").strip()
+        old_pid = int(raw)
+    except (OSError, ValueError):
+        return
+    if old_pid <= 0 or old_pid == os.getpid():
+        return
+    if not _is_clip2iphone_process(old_pid) or not _pid_is_alive(old_pid):
+        return
+    try:
+        os.kill(old_pid, signal.SIGTERM)
+    except OSError:
+        return
+    deadline = time.monotonic() + 0.5
+    while time.monotonic() < deadline:
+        if not _pid_is_alive(old_pid):
+            return
+        time.sleep(0.02)
+
+
+@contextmanager
+def single_instance_lock(pid_path: Path, replace: bool) -> Iterator[None]:
+    if not replace:
+        yield
+        return
+    supersede_existing_instance(pid_path)
+    pid_path.parent.mkdir(parents=True, exist_ok=True)
+    my_pid = str(os.getpid())
+    tmp_path = pid_path.with_name(f".{pid_path.name}.{os.getpid()}.tmp")
+    _write_private_file(tmp_path, f"{my_pid}\n")
+    os.replace(tmp_path, pid_path)
+    try:
+        yield
+    finally:
+        try:
+            if pid_path.read_text(encoding="utf-8").strip() == my_pid:
+                pid_path.unlink(missing_ok=True)
+        except OSError:
+            pass
+
+
+def build_parser() -> argparse.ArgumentParser:
+    parser = argparse.ArgumentParser(
+        prog="clip2iphone",
+        description="Send Wayland clipboard content to iPhone over LocalSend v2.2.",
+    )
+    parser.add_argument("--to", help="Target favorite alias, IP, or hostname (or CLIP2IPHONE_TARGET)")
+    parser.add_argument("--port", type=int, default=None, help=f"Target port (default: favorite port or {DEFAULT_PORT})")
+    parser.add_argument("--fingerprint", default=None, help="Pinned peer TLS certificate SHA-256 hex fingerprint")
+    parser.add_argument("--prefs", type=Path, default=DEFAULT_PREFS_PATH, help="Path to LocalSend shared_preferences.json")
+    parser.add_argument("--wait", type=float, default=25.0, help="Seconds to wait for peer reachability (default: 25.0)")
+    parser.add_argument("--accept-timeout", type=float, default=60.0, help="Seconds to wait for acceptance (default: 60.0)")
+    source = parser.add_mutually_exclusive_group()
+    source.add_argument("--text", default=None, help="Send explicit text ('-' reads stdin)")
+    source.add_argument("--file", dest="files", action="append", type=Path, help="Send local file (repeatable)")
+    parser.add_argument("--no-notify", action="store_true", help="Suppress desktop notifications")
+    parser.add_argument("--no-replace", action="store_true", help="Do not supersede an existing clip2iphone instance")
+    parser.add_argument("--insecure", action="store_true", help="Allow HTTPS transfer without a pinned peer fingerprint")
+    parser.add_argument("--http", action="store_true", help="Use plain HTTP instead of HTTPS mTLS")
+    return parser
+
+
+def _handle_sigterm(_signum: int, _frame: Any) -> None:
+    raise SupersededError()
+
+
+def _load_payload(args: argparse.Namespace) -> ClipboardPayload:
+    if args.text is not None:
+        raw = sys.stdin.buffer.read() if args.text == "-" else args.text.encode("utf-8")
+        return build_text_payload(raw)
+    if args.files:
+        return build_files_payload([p.expanduser() for p in args.files], from_clipboard=False)
+    return read_clipboard()
+
+
+def main(argv: Sequence[str] | None = None) -> int:
+    parser = build_parser()
+    try:
+        args = parser.parse_args(argv)
+    except SystemExit as exc:
+        return int(exc.code) if isinstance(exc.code, int) else 2
+
+    if args.port is not None and not (1 <= args.port <= 65535):
+        print("clip2iphone: --port must be between 1 and 65535", file=sys.stderr)
+        return 2
+    if args.wait < 0 or args.accept_timeout <= 0:
+        print("clip2iphone: --wait must be >= 0 and --accept-timeout must be > 0", file=sys.stderr)
+        return 2
+
+    prev_handler = signal.signal(signal.SIGTERM, _handle_sigterm)
+    notifier = Notifier(enabled=not args.no_notify)
+    try:
+        identity, favorites = load_prefs(args.prefs.expanduser())
+        target_spec = args.to if args.to is not None else os.environ.get("CLIP2IPHONE_TARGET")
+        protocol = "http" if args.http else "https"
+        target = resolve_target(
+            favorites,
+            to=target_spec,
+            port=args.port,
+            fingerprint=args.fingerprint,
+            protocol=protocol,
+        )
+        payload = _load_payload(args)
+        ssl_ctx = None if protocol == "http" else build_ssl_context(identity)
+        with single_instance_lock(pid_file_path(), replace=not args.no_replace):
+            active_target = wait_for_peer(
+                identity,
+                target,
+                ssl_ctx,
+                args.wait,
+                payload,
+                notifier,
+                allow_unpinned=args.insecure,
+            )
+            outcome = prepare_and_upload(
+                identity,
+                active_target,
+                payload,
+                ssl_ctx,
+                args.accept_timeout,
+                notifier,
+                allow_unpinned=args.insecure,
+            )
+            notifier.notify(f"Sent to {outcome.target.alias}", outcome.payload.summary)
+            print(f"Sent to {outcome.target.alias}: {outcome.payload.summary}")
+            return 0
+    except SupersededError:
+        return 143
+    except Clip2IphoneError as exc:
+        notifier.notify("Send to iPhone failed", str(exc), urgency="critical")
+        print(f"clip2iphone: {exc}", file=sys.stderr)
+        return 1
+    except Exception as exc:
+        msg = f"Unexpected error ({type(exc).__name__})"
+        notifier.notify("Send to iPhone failed", msg, urgency="critical")
+        print(f"clip2iphone: {msg}", file=sys.stderr)
+        return 1
+    finally:
+        signal.signal(signal.SIGTERM, prev_handler)
+
+
+if __name__ == "__main__":
+    sys.exit(main())

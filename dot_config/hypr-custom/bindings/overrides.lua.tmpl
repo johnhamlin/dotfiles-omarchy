@@ -161,6 +161,9 @@ hl.bind("SUPER + ALT + P", hl.dsp.exec_cmd("playstation-mode"), { description = 
 hl.bind("SUPER + SHIFT + I", hl.dsp.exec_cmd("toggle-internal-keyboard"), { description = "Toggle internal keyboard" })
 {{ end }}
 
+-- ─── LocalSend clipboard handoff ─────────────────────────────────────
+hl.bind("SUPER + SHIFT + V", hl.dsp.exec_cmd("{{ .chezmoi.homeDir }}/.local/bin/clip2iphone"), { description = "Send clipboard to iPhone" })
+
 -- ─── Passthrough submap ──────────────────────────────────────────────
 -- Disables all Hyprland keybinds so keypresses flow to the focused
 -- window. Use for xfreerdp3 / VMs / anything that wants full keyboard

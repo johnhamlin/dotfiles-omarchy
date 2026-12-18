@@ -1,0 +1,9 @@
+[Desktop Entry]
+Type=Application
+Name=Send Clipboard to iPhone
+Comment=Send clipboard content to John iPhone via LocalSend
+Exec=/home/john/.local/bin/clip2iphone
+Icon=localsend
+Terminal=false
+Categories=Utility;
+Keywords=localsend;clipboard;iphone;share;send;

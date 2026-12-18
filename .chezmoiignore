@@ -50,3 +50,6 @@ tests/tmux-retention/
 
 # Lua migration acceptance tests stay in source.
 tests/hypr-lua/
+
+# LocalSend clipboard helper acceptance tests stay in source.
+tests/clip2iphone/
