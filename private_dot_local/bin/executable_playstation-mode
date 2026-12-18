@@ -6,20 +6,75 @@
 # hole, so the pointer still travels between the side monitors. Workspaces 1-3
 # move to another monitor and stay reachable. OFF replays monitors.lua (the
 # layout of record) and re-enables DP-1; its workspace rules pull 1-3 back.
+# ON also saves the current RGB scene and turns case RGB off; OFF restores it
+# unless RGB was changed manually in the meantime.
 #
-# State is read from the compositor, not a lock file: a reload or a new session
-# ends the mode by itself, and the next press must see that.
+# Monitor state is read from the compositor, not a lock file: a reload or a new
+# session ends the mode by itself, and the next press must see that.
 # hl.monitor merges into the existing rule, so OFF has to say disabled = false.
 set -euo pipefail
 . "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
 
 OUT=DP-1
 LAYOUT="$HOME/.config/hypr/monitors.lua"
+RGB_SCENE="${BASH_SOURCE[0]%/*}/rgb-scene"
+RGB_CURRENT="${XDG_RUNTIME_DIR:?}/openrgb-scene.current"
+RGB_SAVED="${XDG_RUNTIME_DIR:?}/playstation-mode.rgb"
 
 fail() {
   printf '%s\n' "$1" >&2
   notify-send -u critical "PlayStation mode" "$1"
   exit 1
+}
+
+exec 8>"${XDG_RUNTIME_DIR:?}/playstation-mode.lock"
+flock -n 8 || fail "Toggle already in progress"
+
+valid_rgb_scene() {
+  case ${1:-} in
+    aurora|solar|comets|starlight|prism|watery|neon|cyan|amber|off) return 0 ;;
+    *) return 1 ;;
+  esac
+}
+
+read_rgb_file() {
+  local val
+  [[ -f $1 && -r $1 ]] || return 1
+  IFS= read -r val <"$1" || [[ -n $val ]] || return 1
+  valid_rgb_scene "$val" || return 1
+  printf '%s\n' "$val"
+}
+
+write_rgb_saved() {
+  local tmp
+  tmp=$(mktemp "${XDG_RUNTIME_DIR:?}/playstation-mode.rgb.XXXXXX")
+  if printf '%s\n' "$1" >"$tmp"; then
+    mv -f -- "$tmp" "$RGB_SAVED"
+  else
+    rm -f -- "$tmp"
+    return 1
+  fi
+}
+
+detect_rgb_scene() {
+  local unit rest scene
+  while read -r unit rest || [[ -n $unit ]]; do
+    if [[ $unit == openrgb-effects@*.service ]]; then
+      scene=${unit#openrgb-effects@}
+      scene=${scene%.service}
+      if valid_rgb_scene "$scene"; then
+        printf '%s\n' "$scene"
+        return 0
+      fi
+    fi
+  done < <(systemctl --user list-units --type=service --state=active --plain --no-legend 'openrgb-effects@*.service' 2>/dev/null || true)
+
+  if scene=$(read_rgb_file "$RGB_CURRENT"); then
+    printf '%s\n' "$scene"
+    return 0
+  fi
+
+  printf 'cyan\n'
 }
 
 monitors=$(hyprctl monitors all -j) || fail "hyprctl monitors failed"
@@ -43,12 +98,31 @@ case $state in
       | "hl.monitor({ output = \(.name | tojson), position = \"\(.x - $w)x\(.y)\" })"' <<<"$monitors")
     hypr_ipc eval "hl.monitor({ output = \"$OUT\", disabled = true })
 $shifts" || fail "Could not turn $OUT off. Press again or run: hyprctl reload"
-    notify-send "PlayStation mode ON" "$OUT off; switch its input to the console"
+
+    cur=$(detect_rgb_scene)
+    if [[ $cur != off ]]; then
+      notify-send "PlayStation mode ON" "$OUT off; turning case RGB off; switch its input to the console"
+      if ! "$RGB_SCENE" off; then
+        write_rgb_saved "$cur" || true
+        fail "$OUT is off, but could not turn case RGB off"
+      fi
+      write_rgb_saved "$cur" || fail "$OUT and case RGB are off, but could not save prior RGB scene ($cur)"
+    else
+      notify-send "PlayStation mode ON" "$OUT off; switch its input to the console"
+    fi
     ;;
   off)
     [[ -r $LAYOUT ]] || fail "Cannot read $LAYOUT. Run: hyprctl reload"
     hypr_ipc eval "$(<"$LAYOUT")
 hl.monitor({ output = \"$OUT\", disabled = false })" || fail "Could not restore $OUT. Run: hyprctl reload"
-    notify-send "PlayStation mode OFF" "$OUT back; switch its input to DisplayPort"
+
+    if saved=$(read_rgb_file "$RGB_SAVED") && [[ $saved != off ]]; then
+      notify-send "PlayStation mode OFF" "$OUT back; restoring case RGB ($saved); switch its input to DisplayPort"
+      "$RGB_SCENE" "$saved" || fail "$OUT is back, but could not restore case RGB ($saved)"
+      rm -f -- "$RGB_SAVED"
+    else
+      rm -f -- "$RGB_SAVED"
+      notify-send "PlayStation mode OFF" "$OUT back; switch its input to DisplayPort"
+    fi
     ;;
 esac

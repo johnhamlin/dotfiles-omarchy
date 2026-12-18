@@ -5,6 +5,8 @@
 # Local shadow of $OMARCHY_PATH/bin/omarchy-launch-screensaver
 # (Omarchy f4378f0d, sha256 ba783a3a55c134af4e7fe4111d9ef6fc7796d03a78bb7f114eeee6dd3758fa12).
 # Hyprland 0.57: focus/exec dispatchers are Lua (hl.dsp.focus, hl.dsp.exec_cmd).
+# Local policy: skip screensaver while PlayStation mode has DP-1 disabled
+# (unless "force" is passed); hypridle DPMS blanking still fires at 15 min.
 # ~/.local/bin precedes $OMARCHY_PATH/bin in PATH. Re-port from the new
 # original whenever the Omarchy pin moves (tests check the hash above).
 . "${BASH_SOURCE[0]%/*}/../lib/hypr-lua/ipc.bash"
@@ -19,6 +21,10 @@ pgrep -f org.omarchy.screensaver && exit 0
 # Allow screensaver to be turned off but also force started
 if omarchy-toggle-enabled screensaver-off && [[ $1 != "force" ]]; then
   exit 1
+fi
+
+if [[ ${1:-} != "force" ]] && hyprctl monitors all -j 2>/dev/null | jq -e 'any(.[]; .name == "DP-1" and .disabled)' >/dev/null 2>&1; then
+  exit 0
 fi
 
 # Silently quit Walker on overlay

@@ -22,7 +22,22 @@ STUBS = {
     # name: shell body; every stub records its argv first.
     'notify-send': '', 'omarchy-swayosd-client': '', 'powerprofilesctl': '', 'walker': '',
     'wl-copy': 'cat >/dev/null', 'wtype': '', 'setsid': '', 'uwsm-app': '',
-    'sudo': 'exit 99', 'systemctl': 'exit 99', 'pkill': '', 'tte': 'sleep 0.2',
+    'sudo': 'exit 99',
+    'openrgb': '[[ ${FAIL_OPENRGB:-0} == 1 ]] && exit 1; exit 0',
+    'systemctl': (
+        'if [[ ${1:-} == --user && ${2:-} == stop && $# -eq 3 && $3 == openrgb-effects@*.service ]]; then '
+        'rm -f "${FAKE_STATE}.openrgb-effect"; exit 0; '
+        'elif [[ ${1:-} == --user && ${2:-} == start && $# -eq 3 && $3 == openrgb-effects@*.service ]]; then '
+        '[[ ${FAIL_OPENRGB_SERVICE:-0} == 1 ]] && exit 1; '
+        's=${3#openrgb-effects@}; printf "%s\\n" "${s%.service}" > "${FAKE_STATE}.openrgb-effect"; exit 0; '
+        'elif [[ ${1:-} == --user && ${2:-} == list-units && ${3:-} == --type=service && ${4:-} == --state=active && ${5:-} == --plain && ${6:-} == --no-legend && $# -eq 7 && $7 == openrgb-effects@*.service ]]; then '
+        'if [[ -n ${OPENRGB_ACTIVE_EFFECT+set} ]]; then active=$OPENRGB_ACTIVE_EFFECT; '
+        'elif [[ -r ${FAKE_STATE}.openrgb-effect ]]; then IFS= read -r active < "${FAKE_STATE}.openrgb-effect" || true; '
+        'else active=; fi; '
+        '[[ -n $active ]] && printf "openrgb-effects@%s.service loaded active running\\n" "$active"; exit 0; '
+        'fi; exit 99'
+    ),
+    'pkill': '', 'tte': 'sleep 0.2',
     'pgrep': 'case "$*" in *org.omarchy.screensaver*) exit 1;; esac; exit 0',
     'tty': 'echo /dev/pts/99', 'xdg-terminal-exec': 'echo kitty.desktop',
     'omarchy-toggle-enabled': 'exit 1', 'omarchy-hyprland-monitor-focused': 'echo DP-2',
@@ -214,13 +229,22 @@ class Helpers(unittest.TestCase):
             'hl.monitor({ output = "%s", position = "%dx%d", scale = %s, transform = %d })\n' % (n, g[0], g[1], g[5], g[2])
             for n, g in geometry.items()))
 
+    def openrgb_defaults(self):
+        cfg = self.home / '.config/OpenRGB-defaults'
+        (cfg / 'profiles').mkdir(parents=True, exist_ok=True)
+        (cfg / 'Configuration.json').write_text('{}\n')
+        (cfg / 'EffectsLaunch.json').write_text(json.dumps({'ProfileManager': {'open_profile': {'name': ''}}}) + '\n')
+
     def test_playstation_mode_closes_the_gap_and_restores_the_layout(self):
         self.playstation_desktop()
+        run = self.base / 'run'
         self.run_helper('playstation-mode')
         on = self.actions('eval', self.payloads()[0])
         # Only DP-2 sits right of DP-1 (2560 logical px wide); DP-3 keeps its place.
         self.assertEqual([a['args'] for a in on], [{'output': 'DP-1', 'disabled': True},
                                                     {'output': 'DP-2', 'position': '1440x0'}])
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'off')
+        self.assertEqual((run / 'playstation-mode.rgb').read_text().strip(), 'cyan')
         self.run_helper('hdr-mode')  # must not wake DP-1
         self.assertTrue(self.desktop()['monitor_rules']['DP-1']['disabled'])
         self.run_helper('playstation-mode')
@@ -228,10 +252,200 @@ class Helpers(unittest.TestCase):
         self.assertEqual((rules['DP-1']['disabled'], rules['DP-1']['position'], rules['DP-2']['position'],
                           rules['DP-3']['position']), (False, '1440x511', '4000x0', '0x0'))
         self.assertEqual(self.actions('eval', self.payloads()[-1])[-1]['args'], {'output': 'DP-1', 'disabled': False})
-        self.run_helper('playstation-mode')  # toggles again from live state, no lock file
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'cyan')
+        self.assertFalse((run / 'playstation-mode.rgb').exists())
+        self.run_helper('playstation-mode')  # toggles again from live state, no monitor lock file
         self.assertTrue(self.desktop()['monitor_rules']['DP-1']['disabled'])
-        self.assertEqual(list((self.base / 'run').iterdir()), [])
+        self.assertEqual([c[-1] for c in self.stub_calls('openrgb')], ['Lights Off', 'Cyan Violet', 'Lights Off'])
+        self.assertEqual({p.name for p in run.iterdir()},
+                         {'openrgb-scene.lock', 'openrgb-scene.current', 'playstation-mode.lock', 'playstation-mode.rgb'})
         self.assert_no_legacy()
+
+    def test_playstation_mode_rgb_default_and_static_scenes(self):
+        self.playstation_desktop()
+        run = self.base / 'run'
+        self.run_helper('playstation-mode')
+        self.assertEqual(self.stub_calls('notify-send')[-1],
+                         ['PlayStation mode ON', 'DP-1 off; turning case RGB off; switch its input to the console'])
+        self.assertEqual((run / 'playstation-mode.rgb').read_text().strip(), 'cyan')
+        self.run_helper('playstation-mode')
+        self.assertEqual(self.stub_calls('notify-send')[-1],
+                         ['PlayStation mode OFF', 'DP-1 back; restoring case RGB (cyan); switch its input to DisplayPort'])
+        self.assertFalse((run / 'playstation-mode.rgb').exists())
+
+        self.run_helper('rgb-scene', 'amber')
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'amber')
+        self.run_helper('playstation-mode')
+        self.assertEqual((run / 'playstation-mode.rgb').read_text().strip(), 'amber')
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'off')
+        self.run_helper('playstation-mode')
+        self.assertEqual(self.stub_calls('notify-send')[-1],
+                         ['PlayStation mode OFF', 'DP-1 back; restoring case RGB (amber); switch its input to DisplayPort'])
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'amber')
+        self.assertEqual([c[-1] for c in self.stub_calls('openrgb')],
+                         ['Lights Off', 'Cyan Violet', 'Warm Amber', 'Lights Off', 'Warm Amber'])
+
+    def test_playstation_mode_rgb_animated_prism(self):
+        self.playstation_desktop()
+        self.openrgb_defaults()
+        run = self.base / 'run'
+        (run / 'openrgb-scene.current').write_text('amber\n')  # systemd unit takes precedence
+        self.run_helper('playstation-mode', OPENRGB_ACTIVE_EFFECT='prism')
+        self.assertEqual((run / 'playstation-mode.rgb').read_text().strip(), 'prism')
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'off')
+        self.assertEqual([c[-1] for c in self.stub_calls('openrgb')], ['Lights Off'])
+
+        self.run_helper('playstation-mode')
+        self.assertEqual(self.stub_calls('notify-send')[-1],
+                         ['PlayStation mode OFF', 'DP-1 back; restoring case RGB (prism); switch its input to DisplayPort'])
+        self.assertIn(['--user', 'start', 'openrgb-effects@prism.service'], self.stub_calls('systemctl'))
+        staged = json.loads((run / 'openrgb-scenes/prism/OpenRGB.json').read_text())
+        self.assertEqual(staged['ProfileManager']['open_profile']['name'], 'Prism')
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'prism')
+        self.assertFalse((run / 'playstation-mode.rgb').exists())
+
+    def test_playstation_mode_rgb_respects_manual_off_and_manual_change(self):
+        self.playstation_desktop()
+        run = self.base / 'run'
+        self.run_helper('rgb-scene', 'off')
+        before = len(self.stub_calls('openrgb'))
+        self.run_helper('playstation-mode')
+        self.assertEqual(len(self.stub_calls('openrgb')), before)
+        self.assertFalse((run / 'playstation-mode.rgb').exists())
+        self.assertEqual(self.stub_calls('notify-send')[-1],
+                         ['PlayStation mode ON', 'DP-1 off; switch its input to the console'])
+        self.run_helper('playstation-mode')
+        self.assertEqual(len(self.stub_calls('openrgb')), before)
+        self.assertFalse((run / 'playstation-mode.rgb').exists())
+        self.assertEqual(self.stub_calls('notify-send')[-1],
+                         ['PlayStation mode OFF', 'DP-1 back; switch its input to DisplayPort'])
+
+        self.run_helper('rgb-scene', 'cyan')
+        self.run_helper('playstation-mode')
+        self.run_helper('rgb-scene', 'amber')  # manual change while in PlayStation mode clears saved state
+        self.assertFalse((run / 'playstation-mode.rgb').exists())
+        before = len(self.stub_calls('openrgb'))
+        self.run_helper('playstation-mode')
+        self.assertEqual(len(self.stub_calls('openrgb')), before)
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'amber')
+        self.assertFalse((run / 'playstation-mode.rgb').exists())
+        self.assertEqual(self.stub_calls('notify-send')[-1],
+                         ['PlayStation mode OFF', 'DP-1 back; switch its input to DisplayPort'])
+
+        # Reload, then manual amber -> off clears old saved state so later PS mode stays off.
+        self.run_helper('rgb-scene', 'cyan')
+        self.run_helper('playstation-mode')
+        subprocess.run(['hyprctl', 'reload'], env=self.env, check=True, capture_output=True)
+        self.run_helper('rgb-scene', 'amber')
+        self.run_helper('rgb-scene', 'off')
+        before = len(self.stub_calls('openrgb'))
+        self.run_helper('playstation-mode')
+        self.run_helper('playstation-mode')
+        self.assertEqual(len(self.stub_calls('openrgb')), before)
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'off')
+        self.assertFalse((run / 'playstation-mode.rgb').exists())
+
+    def test_playstation_mode_rgb_survives_reload_and_reenter(self):
+        self.playstation_desktop()
+        run = self.base / 'run'
+        self.run_helper('playstation-mode')
+        self.assertEqual((run / 'playstation-mode.rgb').read_text().strip(), 'cyan')
+        subprocess.run(['hyprctl', 'reload'], env=self.env, check=True, capture_output=True)
+        before = len(self.stub_calls('openrgb'))
+        self.run_helper('playstation-mode')  # re-enter while RGB is already off
+        self.assertTrue(self.desktop()['monitor_rules']['DP-1']['disabled'])
+        self.assertEqual(len(self.stub_calls('openrgb')), before)
+        self.assertEqual((run / 'playstation-mode.rgb').read_text().strip(), 'cyan')
+        self.assertEqual(self.stub_calls('notify-send')[-1],
+                         ['PlayStation mode ON', 'DP-1 off; switch its input to the console'])
+        self.run_helper('playstation-mode')
+        self.assertEqual([c[-1] for c in self.stub_calls('openrgb')][before:], ['Cyan Violet'])
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'cyan')
+        self.assertFalse((run / 'playstation-mode.rgb').exists())
+
+    def test_playstation_mode_and_rgb_scene_failure_isolation(self):
+        self.playstation_desktop()
+        self.openrgb_defaults()
+        run = self.base / 'run'
+
+        # Monitor failure on ON never touches RGB or saved state.
+        self.run_helper('playstation-mode', ok=False, FAIL_EVAL='1')
+        self.assertEqual(self.stub_calls('openrgb'), [])
+        self.assertFalse((run / 'playstation-mode.rgb').exists())
+
+        # rgb-scene failures never overwrite openrgb-scene.current.
+        self.run_helper('rgb-scene', 'amber')
+        self.run_helper('rgb-scene', 'cyan', ok=False, FAIL_OPENRGB='1')
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'amber')
+        self.run_helper('rgb-scene', 'prism', ok=False, FAIL_OPENRGB_SERVICE='1')
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'amber')
+
+        # FAIL_OPENRGB=1 on ON keeps DP-1 disabled, saves prior scene for recovery, notifies critically.
+        self.run_helper('playstation-mode', ok=False, FAIL_OPENRGB='1')
+        self.assertTrue(self.desktop()['monitor_rules']['DP-1']['disabled'])
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'amber')
+        self.assertEqual((run / 'playstation-mode.rgb').read_text().strip(), 'amber')
+        self.assertEqual(self.stub_calls('notify-send')[-1],
+                         ['-u', 'critical', 'PlayStation mode', 'DP-1 is off, but could not turn case RGB off'])
+
+        # Clean OFF restores amber, then clean ON turns RGB off.
+        self.run_helper('playstation-mode')
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'amber')
+        self.run_helper('playstation-mode')
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'off')
+        self.assertEqual((run / 'playstation-mode.rgb').read_text().strip(), 'amber')
+
+        # Monitor failure on OFF leaves RGB and saved state untouched.
+        before = len(self.stub_calls('openrgb'))
+        self.run_helper('playstation-mode', ok=False, FAIL_EVAL='1')
+        self.assertEqual(len(self.stub_calls('openrgb')), before)
+        self.assertEqual((run / 'playstation-mode.rgb').read_text().strip(), 'amber')
+
+        # FAIL_OPENRGB=1 on OFF keeps DP-1 restored, notifies critically, and preserves playstation-mode.rgb.
+        self.run_helper('playstation-mode', ok=False, FAIL_OPENRGB='1')
+        self.assertFalse(self.desktop()['monitor_rules']['DP-1']['disabled'])
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'off')
+        self.assertEqual((run / 'playstation-mode.rgb').read_text().strip(), 'amber')
+        self.assertEqual(self.stub_calls('notify-send')[-1],
+                         ['-u', 'critical', 'PlayStation mode', 'DP-1 is back, but could not restore case RGB (amber)'])
+
+        # Animated scene stopped by failed openrgb on ON: clears stale animated current and restores on OFF.
+        self.run_helper('rgb-scene', 'prism')
+        self.run_helper('playstation-mode', ok=False, FAIL_OPENRGB='1')
+        self.assertFalse((run / 'openrgb-scene.current').exists())
+        self.assertEqual((run / 'playstation-mode.rgb').read_text().strip(), 'prism')
+        self.run_helper('playstation-mode')
+        self.assertEqual((run / 'openrgb-scene.current').read_text().strip(), 'prism')
+        self.assertFalse((run / 'playstation-mode.rgb').exists())
+
+    def test_playstation_mode_rejects_concurrent_toggle_and_corrupt_rgb_state(self):
+        import fcntl
+        self.playstation_desktop()
+        run = self.base / 'run'
+
+        # Corrupt current file falls back to cyan; corrupt saved file is cleaned up without calling openrgb.
+        (run / 'openrgb-scene.current').write_text('bogus;rm -rf\n')
+        self.run_helper('playstation-mode')
+        self.assertEqual((run / 'playstation-mode.rgb').read_text().strip(), 'cyan')
+        (run / 'playstation-mode.rgb').write_text('not-a-scene\n')
+        before = len(self.stub_calls('openrgb'))
+        self.run_helper('playstation-mode')
+        self.assertEqual(len(self.stub_calls('openrgb')), before)
+        self.assertFalse((run / 'playstation-mode.rgb').exists())
+
+        # Concurrent toggle fails fast without touching monitors or RGB.
+        before_req = len(self.requests())
+        before_rgb = len(self.stub_calls('openrgb'))
+        with (run / 'playstation-mode.lock').open('w') as lock:
+            fcntl.flock(lock, fcntl.LOCK_EX | fcntl.LOCK_NB)
+            self.run_helper('playstation-mode', ok=False)
+        self.assertEqual(len(self.requests()), before_req)
+        self.assertEqual(len(self.stub_calls('openrgb')), before_rgb)
+        self.assertEqual(self.stub_calls('notify-send')[-1],
+                         ['-u', 'critical', 'PlayStation mode', 'Toggle already in progress'])
+
+        # Guard against reintroducing hardcoded /usr/bin/openrgb in rgb-scene.
+        self.assertNotIn('/usr/bin/openrgb', (BIN / 'executable_rgb-scene').read_text())
 
     def test_playstation_mode_follows_a_reload(self):
         self.playstation_desktop()
@@ -397,6 +611,24 @@ class Helpers(unittest.TestCase):
             self.assertEqual(a['name'], 'exec_cmd')
             self.assertEqual(self.shell_words(a['args']['cmd']), ['kitty', '--class=org.omarchy.screensaver', '--override', 'font_size=18',
                                                                   '--override', 'window_padding_width=0', '-e', 'omarchy-screensaver'])
+
+    def test_launch_screensaver_skips_when_dp1_disabled_unless_forced(self):
+        self.playstation_desktop()
+        self.run_helper('playstation-mode')  # disables DP-1
+        self.set_desktop(requests=[])
+        self.run_helper('omarchy-launch-screensaver')
+        self.assertEqual(self.payloads(), [])
+        self.assertEqual(self.stub_calls('walker'), [])
+
+        self.run_helper('omarchy-launch-screensaver', 'force')
+        acts = [self.actions('dispatch', p)[0] for p in self.payloads()]
+        self.assertEqual([a['args'].get('monitor') for a in acts[0::2]], ['DP-2', 'DP-3', 'DP-2'])
+
+        self.run_helper('playstation-mode')  # re-enables DP-1
+        self.set_desktop(requests=[])
+        self.run_helper('omarchy-launch-screensaver')
+        acts = [self.actions('dispatch', p)[0] for p in self.payloads()]
+        self.assertEqual([a['args'].get('monitor') for a in acts[0::2]], ['DP-1', 'DP-2', 'DP-3', 'DP-2'])
 
     def test_window_pop_and_unpop(self):
         self.run_helper('omarchy-hyprland-window-pop')

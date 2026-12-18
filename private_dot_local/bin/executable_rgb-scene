@@ -18,14 +18,41 @@ if [[ -z ${profiles[$scene]+present} ]]; then
     printf 'Usage: rgb-scene {aurora|solar|comets|starlight|prism|watery|neon|cyan|amber|off}\n' >&2
     exit 2
 fi
+record_scene() {
+    local tmp
+    tmp=$(mktemp "${XDG_RUNTIME_DIR:?}/openrgb-scene.current.XXXXXX")
+    if printf '%s\n' "$1" > "$tmp"; then
+        mv -f -- "$tmp" "${XDG_RUNTIME_DIR:?}/openrgb-scene.current"
+    else
+        rm -f -- "$tmp"
+        return 1
+    fi
+    rm -f -- "${XDG_RUNTIME_DIR:?}/playstation-mode.rgb"
+}
+
+clear_animated_current() {
+    local cur=""
+    local file="${XDG_RUNTIME_DIR:?}/openrgb-scene.current"
+    [[ -f $file && -r $file ]] || return 0
+    IFS= read -r cur <"$file" || true
+    case "$cur" in
+        aurora|solar|comets|starlight|prism|watery|neon)
+            rm -f -- "$file"
+            ;;
+    esac
+}
+
 config="$HOME/.config/OpenRGB-defaults"
 exec 9>"${XDG_RUNTIME_DIR:?}/openrgb-scene.lock"
 flock -w 20 9
 
 systemctl --user stop 'openrgb-effects@*.service'
+clear_animated_current
 case "$scene" in
     cyan|amber|off)
-        exec /usr/bin/openrgb --config "$config" --noautoconnect --profile "${profiles[$scene]}"
+        openrgb --config "$config" --noautoconnect --profile "${profiles[$scene]}"
+        record_scene "$scene"
+        exit 0
         ;;
 esac
 runtime="${XDG_RUNTIME_DIR:?}/openrgb-scenes/$scene"
@@ -40,3 +67,4 @@ settings["ProfileManager"]["open_profile"]["name"] = sys.argv[3]
 Path(sys.argv[2]).write_text(json.dumps(settings, indent=2) + "\n")
 PYSETTINGS
 systemctl --user start "openrgb-effects@$scene.service"
+record_scene "$scene"
